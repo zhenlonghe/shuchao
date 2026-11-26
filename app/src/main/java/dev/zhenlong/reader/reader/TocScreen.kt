@@ -31,10 +31,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalDensity
 import dev.zhenlong.reader.R
 import dev.zhenlong.reader.data.Highlight
-import dev.zhenlong.reader.ui.BarIcon
-import dev.zhenlong.reader.ui.BarIconInset
+import dev.zhenlong.reader.ui.InkType
+import dev.zhenlong.reader.ui.SecondaryInk
+import dev.zhenlong.reader.ui.TitleBar
 import dev.zhenlong.reader.ui.PageScrollbar
 import dev.zhenlong.reader.ui.ScreenMargin
 import dev.zhenlong.reader.ui.verticalPageSwipe
@@ -43,11 +45,14 @@ import org.readium.r2.shared.publication.Link
 // 行高是下限：一屏放得下几行定了之后，余下的高度均分给每一行，列表正好铺到页脚，不在底下空一截
 // 行高 ≈ 2.5 倍字号：像书里的目录页那样一屏读得下一大段；整行可点，竖向 42dp 够手指
 private val RowHeight = 42.dp
-private val HighlightRowHeight = 84.dp
+// 划线一行 = 两行摘录 + 间隔 + 一行章名 + 上下各 10dp。文字部分按 sp 算：系统字号放大时行跟着变高，章名不被裁
+private val ExcerptLine = 24.sp
+private val ChapterLine = 18.sp
+private val ExcerptToChapter = 6.dp
+private val HighlightRowPadding = 10.dp
 private val ListTopGap = 8.dp   // 顶栏和第一行之间多一点，列表自成一组
 private val ListBottomGap = 8.dp
 private val Indent = 20.dp
-private val SecondaryGray = Color(0xFF5A5A5A)
 
 /** 划线列表里的一条：[chapter] 是阅读顺序里的章节序号（排序、跳转用）。 */
 internal class HighlightEntry(val highlight: Highlight, val chapter: Int, val chapterTitle: String?)
@@ -67,14 +72,8 @@ internal fun TocScreen(
 ) {
     var showHighlights by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(Color.White)) {
-        Row(
-            Modifier.fillMaxWidth().height(48.dp).padding(horizontal = ScreenMargin - BarIconInset),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BarIcon(R.drawable.ic_back, "返回", onBack)
-            if (highlights == null) {
-                Text("目录", fontSize = 18.sp)
-            } else {
+        TitleBar(if (highlights == null) "目录" else null, onBack) {
+            if (highlights != null) {
                 // 两个页签，当前的加下划线（和工具条的模式切换一个说法）
                 Tab("目录", !showHighlights) { showHighlights = false }
                 Tab("划线", showHighlights) { showHighlights = true }
@@ -111,14 +110,14 @@ internal fun TocScreen(
 @Composable
 private fun Tab(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(Modifier.fillMaxHeight().clickable(onClick = onClick).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-        Text(label, fontSize = 18.sp, textDecoration = if (selected) TextDecoration.Underline else null)
+        Text(label, fontSize = InkType.Title, textDecoration = if (selected) TextDecoration.Underline else null)
     }
 }
 
 @Composable
 private fun Empty(text: String) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(text, fontSize = 16.sp, textAlign = TextAlign.Center, lineHeight = 26.sp)
+        Text(text, fontSize = InkType.Body, textAlign = TextAlign.Center, lineHeight = 26.sp)
     }
 }
 
@@ -129,18 +128,23 @@ private fun HighlightList(items: List<HighlightEntry>, onPick: (HighlightEntry) 
         Empty("还没有划线\n长按正文开始划线")
         return
     }
-    PagedList(items.size, HighlightRowHeight) { i, height ->
+    val textHeight = with(LocalDensity.current) { ExcerptLine.toDp() * 2 + ChapterLine.toDp() } + ExcerptToChapter
+    PagedList(items.size, textHeight + HighlightRowPadding * 2) { i, height ->
         val item = items[i]
         Row(
             Modifier.fillMaxWidth().height(height).clickable { onPick(item) }.padding(horizontal = ScreenMargin),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.width(4.dp).height(64.dp).background(Color(highlightColor(item.highlight.color))))
+            // 颜色条和文字块等高
+            Box(Modifier.width(4.dp).height(textHeight).background(Color(highlightColor(item.highlight.color))))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(item.highlight.text.replace('\n', ' '), fontSize = 16.sp, lineHeight = 24.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(item.highlight.text.replace('\n', ' '), fontSize = InkType.Body, lineHeight = ExcerptLine, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 item.chapterTitle?.let {
-                    Text(it, Modifier.padding(top = 6.dp), fontSize = 13.sp, color = SecondaryGray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        it, Modifier.padding(top = ExcerptToChapter), fontSize = InkType.Caption, lineHeight = ChapterLine,
+                        color = SecondaryInk, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

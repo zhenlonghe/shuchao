@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.sp
 import dev.zhenlong.reader.data.Highlight
 import dev.zhenlong.reader.reader.text.Caret
 import dev.zhenlong.reader.reader.text.ChapterLayout
+import dev.zhenlong.reader.ui.InkType
 import dev.zhenlong.reader.ui.OnePx
 
 /**
@@ -111,7 +112,7 @@ internal fun HighlightBar(current: Int?, modifier: Modifier, onColor: (Int) -> U
         if (onDelete != null) {
             Box(Modifier.padding(horizontal = 4.dp).width(OnePx).height(24.dp).background(Color.Black))
             Box(Modifier.fillMaxHeight().clickable(onClick = onDelete).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-                Text("删除", fontSize = 15.sp)
+                Text("删除", fontSize = InkType.Control)
             }
         }
     }

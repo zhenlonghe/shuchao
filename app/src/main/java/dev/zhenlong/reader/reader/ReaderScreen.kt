@@ -72,6 +72,15 @@ import dev.zhenlong.reader.ui.BarIcon
 import dev.zhenlong.reader.ui.BarIconInset
 import dev.zhenlong.reader.ui.OnePx
 import dev.zhenlong.reader.ui.EdgeGray
+import dev.zhenlong.reader.ui.InkType
+import dev.zhenlong.reader.ui.SecondaryInk
+import dev.zhenlong.reader.ui.TopBarHeight
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import dev.zhenlong.reader.ui.PageScrollbar
 import androidx.compose.runtime.produceState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -179,7 +188,7 @@ fun ReaderScreen(onBack: () -> Unit, host: ReaderHostViewModel = viewModel()) {
 private fun CannotOpen(onBack: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         Row(Modifier.padding(horizontal = ScreenMargin - BarIconInset)) { BarIcon(R.drawable.ic_back, "返回", onBack) }
-        Text("无法打开这本书", Modifier.align(Alignment.Center), fontSize = 16.sp)
+        Text("无法打开这本书", Modifier.align(Alignment.Center), fontSize = InkType.Body)
     }
 }
 
@@ -418,20 +427,20 @@ internal fun PageFooter(info: PageInfo?) {
     val tick = minuteTick()
     Box(Modifier.fillMaxWidth().height(FooterHeight).padding(horizontal = ScreenMargin)) {
         Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
-            Text(currentTime(tick), fontSize = 10.sp)
+            Text(currentTime(tick), fontSize = InkType.PageChrome)
             Spacer(Modifier.width(8.dp))
             Bolt()
             Spacer(Modifier.width(2.dp))
-            Text("${batteryPercent(tick)}%", fontSize = 10.sp)
+            Text("${batteryPercent(tick)}%", fontSize = InkType.PageChrome)
         }
-        Text(info?.let { "$it · ${it.percent}%" }.orEmpty(), Modifier.align(Alignment.CenterEnd), fontSize = 10.sp)
+        Text(info?.let { "$it · ${it.percent}%" }.orEmpty(), Modifier.align(Alignment.CenterEnd), fontSize = InkType.PageChrome)
     }
 }
 
-/** 电量前的小闪电：实心黑色，比 10sp 的数字略矮，和数字的字身对齐。 */
+/** 电量前的小闪电：实心黑色，比 11sp 的数字略矮，和数字的字身对齐。 */
 @Composable
 private fun Bolt() {
-    Canvas(Modifier.size(width = 5.dp, height = 8.dp)) {
+    Canvas(Modifier.size(width = 5.5.dp, height = 9.dp)) {
         val w = size.width
         val h = size.height
         val path = Path().apply {
@@ -454,7 +463,7 @@ internal fun PageHeader(chapter: String?) {
         Text(
             chapter.orEmpty(),
             Modifier.align(Alignment.CenterStart),
-            fontSize = 10.sp,
+            fontSize = InkType.PageChrome,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -462,7 +471,8 @@ internal fun PageHeader(chapter: String?) {
 }
 
 @Composable
-private fun Rule() = Box(Modifier.fillMaxWidth().height(OnePx).background(Color.Black))
+// 工具条盖在书页上，要一道线和正文分开；用描边灰，和书架的封面描边、细轨同一档，不用纯黑
+private fun Rule() = Box(Modifier.fillMaxWidth().height(OnePx).background(EdgeGray))
 
 private val BottomButtonWidth = 64.dp
 private val PanelRowHeight = 52.dp
@@ -489,25 +499,25 @@ internal fun Bars(
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.align(Alignment.TopCenter).background(Color.White).then(swallowTaps)) {
             Row(
-                Modifier.fillMaxWidth().height(48.dp).padding(horizontal = ScreenMargin - BarIconInset),
+                Modifier.fillMaxWidth().height(TopBarHeight).padding(horizontal = ScreenMargin - BarIconInset),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 BarIcon(R.drawable.ic_back, "返回", onBack)
                 // 书名旁边灰字写作者（用户 2026-11-02：作者平时不显示，呼出工具条时看一眼就够）。书名优先，作者最多占一截
                 Row(Modifier.weight(1f).padding(end = BarIconInset), verticalAlignment = Alignment.Bottom) {
-                    Text(title, Modifier.weight(1f, fill = false), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(title, Modifier.weight(1f, fill = false), fontSize = InkType.Body, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (!author.isNullOrBlank()) {
                         Text(
                             author,
                             Modifier.padding(start = 8.dp, bottom = 1.dp).widthIn(max = 120.dp),
-                            fontSize = 13.sp,
-                            color = PanelLabelGray,
+                            fontSize = InkType.Caption,
+                            color = SecondaryInk,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
-                if (mode == BookKind.MANGA) Text(pageInfo?.toString().orEmpty(), Modifier.padding(end = 8.dp), fontSize = 13.sp)
+                if (mode == BookKind.MANGA) Text(pageInfo?.toString().orEmpty(), Modifier.padding(end = 8.dp), fontSize = InkType.Caption)
                 // 当前模式加下划线。文字 = 原生排版（快）；原版 = Readium / WebView，还原出版商的版式（慢）；漫画 = 整页图
                 ModeButton("文字", mode == BookKind.TEXT) { onMode(BookKind.TEXT) }
                 ModeButton("原版", mode == BookKind.WEB) { onMode(BookKind.WEB) }
@@ -545,8 +555,8 @@ internal fun Bars(
 
 @Composable
 private fun ModeButton(label: String, selected: Boolean, onClick: () -> Unit) {
-    Box(Modifier.height(48.dp).clickable(onClick = onClick).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-        Text(label, fontSize = 14.sp, textDecoration = if (selected) TextDecoration.Underline else null)
+    Box(Modifier.fillMaxHeight().clickable(onClick = onClick).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+        Text(label, fontSize = InkType.Control, textDecoration = if (selected) TextDecoration.Underline else null)
     }
 }
 
@@ -582,7 +592,7 @@ private fun TypePanel(mode: BookKind, style: ReaderStyle, fonts: List<UserFont>,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         PanelLabel("字体")
-        Text(fontName, Modifier.weight(1f), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, textAlign = TextAlign.End)
+        Text(fontName, Modifier.weight(1f), fontSize = InkType.Control, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, textAlign = TextAlign.End)
         Spacer(Modifier.width(4.dp))
         Image(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(20.dp))
     }
@@ -624,10 +634,9 @@ private fun LayoutPanel(mode: BookKind, style: ReaderStyle, onStyle: (ReaderStyl
 
 @Composable
 private fun PanelLabel(text: String) {
-    Text(text, Modifier.width(PanelLabelWidth), fontSize = 13.sp, color = PanelLabelGray)
+    // 宽度至少 40dp，系统字号放大时跟着字变宽，不裁字
+    Text(text, Modifier.widthIn(min = PanelLabelWidth).padding(end = 4.dp), fontSize = InkType.Caption, color = SecondaryInk, maxLines = 1)
 }
-
-private val PanelLabelGray = Color(0xFF5A5A5A)   // 和书架说明文字同一档灰：标签让位给数值和控件
 
 @Composable
 private fun SliderIcon(resId: Int) = Image(painterResource(resId), null, Modifier.size(22.dp))
@@ -680,7 +689,7 @@ private fun FontPanel(style: ReaderStyle, fonts: List<UserFont>, onStyle: (Reade
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BarIcon(R.drawable.ic_back, "返回", onBack)
-        Text("字体", fontSize = 15.sp)
+        Text("字体", fontSize = InkType.Control)
     }
     Box(Modifier.fillMaxWidth()) {
         Column(
@@ -721,8 +730,8 @@ private fun FontTile(choice: FontChoice) {
         Text(
             choice.label,
             fontFamily = choice.family,
-            fontSize = if (choice.hint) 14.sp else 16.sp,
-            color = if (choice.hint) PanelLabelGray else Color.Black,
+            fontSize = if (choice.hint) InkType.Control else InkType.Body,
+            color = if (choice.hint) SecondaryInk else Color.Black,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -757,7 +766,19 @@ private fun StepSlider(
         PanelLabel(label)
         SliderEnd(content = less) { if (value > 0) onChange(value - 1) }
         Canvas(
-            Modifier.weight(1f).fillMaxHeight().pointerInput(steps) {
+            Modifier.weight(1f).fillMaxHeight()
+                // 读屏：「字号，第 5 档，共 12 档」，上下滑调档
+                .semantics {
+                    contentDescription = label
+                    stateDescription = "第 ${value + 1} 档，共 $steps 档"
+                    progressBarRangeInfo = ProgressBarRangeInfo(value.toFloat(), 0f..(steps - 1).toFloat(), steps - 2)
+                    setProgress { target ->
+                        val step = target.roundToInt().coerceIn(0, steps - 1)
+                        if (step != value) latestOnChange(step)
+                        true
+                    }
+                }
+                .pointerInput(steps) {
                 val inset = SliderThumbRadius.toPx()
                 fun stepAt(x: Float) = (((x - inset) / (size.width - inset * 2)) * (steps - 1)).roundToInt().coerceIn(0, steps - 1)
                 awaitEachGesture {
@@ -779,11 +800,11 @@ private fun StepSlider(
             val span = size.width - inset * 2
             val thumbX = inset + span * shown / (steps - 1)
             // 已选的一段画粗黑、其余细线：一眼看出「在哪一档」，不用数刻度
-            drawLine(Color.Black, Offset(inset, y), Offset(size.width - inset, y), strokeWidth = 1f)
+            drawLine(EdgeGray, Offset(inset, y), Offset(size.width - inset, y), strokeWidth = 1f)
             drawLine(Color.Black, Offset(inset, y), Offset(thumbX, y), strokeWidth = 2.dp.toPx())
             for (i in 0 until steps) {
                 val x = inset + span * i / (steps - 1)
-                drawLine(Color.Black, Offset(x, y - 3.dp.toPx()), Offset(x, y + 3.dp.toPx()), strokeWidth = 1f)
+                drawLine(if (i <= shown) Color.Black else EdgeGray, Offset(x, y - 3.dp.toPx()), Offset(x, y + 3.dp.toPx()), strokeWidth = 1f)
             }
             drawCircle(Color.Black, inset, Offset(thumbX, y))
         }

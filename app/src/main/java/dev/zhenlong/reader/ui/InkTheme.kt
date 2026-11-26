@@ -18,6 +18,24 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import dev.zhenlong.reader.R
+
+/**
+ * 全 app 只有黑、白和这两档灰（16 级灰下都分得清）：
+ * [SecondaryInk] 说明 / 标签文字，让位给正文和封面；[EdgeGray] 描边、细轨、分隔线——比黑轻、比 #CCC 看得见（彩膜上浅灰就是白）。
+ */
+internal val SecondaryInk = Color(0xFF5A5A5A)
+internal val EdgeGray = Color(0xFF999999)
 
 private val InkColors = lightColorScheme(
     primary = Color.Black,
@@ -29,9 +47,38 @@ private val InkColors = lightColorScheme(
     surface = Color.White,
     onSurface = Color.Black,
     surfaceVariant = Color.White,
-    onSurfaceVariant = Color.Black,
-    outline = Color.Black,
+    onSurfaceVariant = SecondaryInk,
+    outline = EdgeGray,
 )
+
+/**
+ * 字号阶梯：页面标题 18 · 书名 / 正文 16 · 控件 15 · 说明 13 · 小字 12 · 页眉页脚 11。
+ * 目录项 17sp 是用户 2026-11-03 单独定的，不进阶梯。
+ */
+internal object InkType {
+    val Title = 18.sp
+    val Body = 16.sp
+    val Control = 15.sp
+    val Caption = 13.sp
+    val Small = 12.sp
+    val PageChrome = 11.sp
+}
+
+/** 所有页面顶栏同高：书架的搜索框栏、一套、设置、目录、阅读工具条，切页面时标题基线不跳。 */
+internal val TopBarHeight = 56.dp
+
+/** 「← 标题」顶栏：返回图标的字形边缘落在 [ScreenMargin] 上。[trailing] 放右侧的页签 / 切换等。 */
+@Composable
+internal fun TitleBar(title: String?, onBack: () -> Unit, trailing: @Composable RowScope.() -> Unit = {}) {
+    Row(
+        Modifier.fillMaxWidth().height(TopBarHeight).padding(horizontal = ScreenMargin - BarIconInset),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BarIcon(R.drawable.ic_back, "返回", onBack)
+        if (title != null) Text(title, Modifier.weight(1f, fill = false), fontSize = InkType.Title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        trailing()
+    }
+}
 
 /** 按压无任何视觉反馈（SPEC §2.1）。 */
 private object NoIndication : IndicationNodeFactory {

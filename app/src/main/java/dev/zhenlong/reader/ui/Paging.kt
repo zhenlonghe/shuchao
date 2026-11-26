@@ -24,6 +24,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.scrollBy
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 
 /** 整屏分页的共用件：列表类界面一律不滚动（SPEC §2.6），上下滑或点页脚左 / 右半翻屏，瞬切。 */
 internal val PagerFooterHeight = 44.dp
@@ -57,7 +60,7 @@ internal fun PagerFooter(page: Int, pageCount: Int, label: String? = null, heigh
             Text(
                 text,
                 Modifier.padding(horizontal = ScreenMargin),
-                fontSize = 12.sp,
+                fontSize = InkType.Small,
                 maxLines = 1,
                 overflow = TextOverflow.MiddleEllipsis,
             )
@@ -75,9 +78,16 @@ internal fun PageScrollbar(page: Int, pageCount: Int, modifier: Modifier, onTurn
         val thumb = (maxHeight / pageCount).coerceAtLeast(ScrollThumbMin)
         val top = (maxHeight - thumb) * (page.toFloat() / (pageCount - 1))
         Box(
-            Modifier.fillMaxSize().pointerInput(page, pageCount) {
-                detectTapGestures { at -> onTurn(if (at.y < (top + thumb / 2).toPx()) -1 else 1) }
-            },
+            Modifier.fillMaxSize()
+                // 它盖在列表 / 网格上层，滑动要自己接：从右边距起手的上下滑也翻屏
+                .verticalPageSwipe(page, pageCount, onTurn = onTurn)
+                .pointerInput(page, pageCount) {
+                    detectTapGestures { at -> onTurn(if (at.y < (top + thumb / 2).toPx()) -1 else 1) }
+                }
+                .semantics {
+                    stateDescription = "第 ${page + 1} 屏，共 $pageCount 屏"
+                    scrollBy { _, y -> if (y != 0f) onTurn(if (y > 0) 1 else -1); true }
+                },
         ) {
             Box(Modifier.align(Alignment.TopCenter).width(OnePx).fillMaxHeight().background(EdgeGray))
             Box(

@@ -40,6 +40,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.zhenlong.reader.MainActivity
 import dev.zhenlong.reader.data.BookKind
+import dev.zhenlong.reader.ui.InkType
 import dev.zhenlong.reader.ui.ScreenMargin
 import kotlin.math.abs
 
@@ -184,7 +185,7 @@ internal fun MangaReader(ready: HostState.Ready, vm: ReaderHostViewModel, onBack
                     contentScale = ContentScale.Fit,
                     filterQuality = FilterQuality.High,
                 )
-                current?.text != null -> Text(current.text, Modifier.padding(ScreenMargin), fontSize = 15.sp, lineHeight = 24.sp)
+                current?.text != null -> Text(current.text, Modifier.padding(ScreenMargin), fontSize = InkType.Control, lineHeight = 24.sp)
             }
         }
     }

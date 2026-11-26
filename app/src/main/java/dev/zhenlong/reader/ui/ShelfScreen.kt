@@ -62,6 +62,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.rememberAsyncImagePainter
@@ -92,9 +96,8 @@ private val ProgressBarHeight = 2.dp
 private val CoverToProgress = 5.dp    // 进度条贴着封面下沿，像书脚的一道线；不写百分数（进书就能看到）
 private val BadgeSize = 26.dp         // 封面宽约 112dp，角标占不到 1/4；再小就像个污点
 private val BadgeInset = 8.dp
-private val CaptionGray = Color(0xFF5A5A5A)   // 说明文字压淡一档：封面是主角，黑字会和封面抢眼。16 级灰下仍清楚
-// 封面描边与进度条底轨：#999 正好是 16 级灰的第 9 级，比黑框轻、比 #CCC 看得见（对照微信读书：封面是浅灰细边，不是黑框）
-internal val EdgeGray = Color(0xFF999999)
+private val CaptionGray = SecondaryInk   // 说明文字压淡一档：封面是主角，黑字会和封面抢眼
+// 封面描边与进度条底轨用 EdgeGray（对照微信读书：封面是浅灰细边，不是黑框）
 
 /**
  * 顶层书架一格封面的像素尺寸（竖屏、三行都放得下时宽度顶满的情形）。
@@ -180,7 +183,7 @@ private fun SearchPill(hint: String, onSearch: () -> Unit, onSettings: () -> Uni
     PillRow {
         Row(Modifier.weight(1f).fillMaxHeight().clickable(onClick = onSearch), verticalAlignment = Alignment.CenterVertically) {
             PillSearchIcon()
-            Text(hint, color = CaptionGray, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(hint, color = CaptionGray, fontSize = InkType.Control, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         PillIcon(R.drawable.ic_settings, "设置", onSettings)
     }
@@ -189,13 +192,7 @@ private fun SearchPill(hint: String, onSearch: () -> Unit, onSettings: () -> Uni
 /** 进一套之后：「← 套名」，和搜索框一样高，进出一套时网格不上下跳。 */
 @Composable
 private fun SeriesBar(name: String, onBack: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().height(ShelfBarHeight).padding(horizontal = ScreenMargin - BarIconInset),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        BarIcon(R.drawable.ic_back, "返回", onBack)
-        Text(name, Modifier.weight(1f), fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
+    TitleBar(name, onBack)
 }
 
 /**
@@ -216,7 +213,7 @@ private fun SearchBar(initial: String, onQuery: (String) -> Unit, onClose: () ->
         Box(Modifier.fillMaxHeight().clickable(onClick = onClose), contentAlignment = Alignment.Center) {
             Image(painterResource(R.drawable.ic_back), "返回", Modifier.padding(start = 14.dp, end = 8.dp).size(18.dp))
         }
-        val style = TextStyle(color = Color.Black, fontSize = 15.sp)
+        val style = TextStyle(color = Color.Black, fontSize = InkType.Control)
         BasicTextField(
             value = text,
             onValueChange = {
@@ -247,7 +244,7 @@ private fun SearchBar(initial: String, onQuery: (String) -> Unit, onClose: () ->
     }
 }
 
-private val ShelfBarHeight = 56.dp
+private val ShelfBarHeight = TopBarHeight
 private val PillHeight = 40.dp
 private val PillIconWidth = 48.dp
 private val BarBelowPill = (ShelfBarHeight - PillHeight) / 2
@@ -300,7 +297,7 @@ private fun CenterText(text: String, onClick: (() -> Unit)? = null) {
         Modifier.fillMaxSize().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, fontSize = 16.sp)
+        Text(text, fontSize = InkType.Body)
     }
 }
 
@@ -390,7 +387,17 @@ private fun PagedGrid(
  */
 @Composable
 private fun Cell(item: ShelfItem, progressOf: ((ShelfItem) -> Float?)?, coverWidth: Dp, coverHeight: Dp, onClick: () -> Unit) {
-    Column(Modifier.width(coverWidth).clickable(onClick = onClick)) {
+    // 顶层只画封面和进度线：给读屏补上书名、册数和进度（子元素的文字不再单独读）
+    val progress = progressOf?.invoke(item)
+    val description = buildString {
+        append(item.title)
+        if (item is ShelfItem.Set) append("，共 ${item.count} 本")
+        if (progress != null) append("，已读 ${(progress * 100).roundToInt()}%")
+    }
+    Column(
+        Modifier.width(coverWidth).clickable(onClick = onClick)
+            .clearAndSetSemantics { contentDescription = description; role = Role.Button },
+    ) {
         Box(Modifier.size(coverWidth, coverHeight)) {
             val path = item.coverPath
             if (path != null) {
@@ -402,7 +409,7 @@ private fun Cell(item: ShelfItem, progressOf: ((ShelfItem) -> Float?)?, coverWid
                         item.title,
                         Modifier.padding(10.dp),
                         fontFamily = FontFamily.Serif,   // 设备有 Noto Serif CJK：像一张只印了书名的素封面
-                        fontSize = 13.sp,
+                        fontSize = InkType.Caption,
                         lineHeight = TitleLine,
                         maxLines = 6,
                         overflow = TextOverflow.Ellipsis,
@@ -412,14 +419,14 @@ private fun Cell(item: ShelfItem, progressOf: ((ShelfItem) -> Float?)?, coverWid
             if (item is ShelfItem.Set) CountBadge(item.count, Modifier.align(Alignment.TopEnd).padding(BadgeInset))
         }
         if (progressOf != null) {
-            ProgressCaption(progressOf(item))
+            ProgressCaption(progress)
         } else {
             // 中间省略：同一套的书名前缀相同、区别在末尾（「… - 卷01」），尾部省略会让一整屏看起来一模一样
             Text(
                 item.title,
                 Modifier.padding(top = CoverToCaption),
                 color = CaptionGray,
-                fontSize = 13.sp,
+                fontSize = InkType.Caption,
                 lineHeight = TitleLine,
                 maxLines = 1,
                 overflow = TextOverflow.MiddleEllipsis,
@@ -468,7 +475,7 @@ private fun CountBadge(count: Int, modifier: Modifier) {
             .padding(horizontal = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text("$count", fontSize = 12.sp, lineHeight = 12.sp, maxLines = 1)
+        Text("$count", fontSize = InkType.Small, lineHeight = 12.sp, maxLines = 1)
     }
 }
 

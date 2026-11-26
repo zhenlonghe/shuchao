@@ -56,6 +56,12 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
 
 ## 已定的实现取舍
 
+### 视觉约定（2026-11-26 布局审计后收拢，都在 `ui/InkTheme.kt`）
+- 颜色只有黑、白、`SecondaryInk` #5A5A5A（说明 / 标签字）、`EdgeGray` #999（描边、细轨、工具条分隔线、滑块未选段），不要在页面里再写色值
+- 字号走 `InkType` 阶梯：标题 18 · 正文 16 · 控件 15 · 说明 13 · 小字 12 · 页眉页脚 11（目录项 17sp 是用户定的例外）
+- 所有顶栏 56dp（`TopBarHeight`），「← 标题」用 `TitleBar`；定高行里的文字高度按 sp 算（系统字号放大不裁字）
+- 只有图没有字的可点元素要补 `semantics`（书架格子 = 书名 + 册数 + 进度；滑块 / 滚动提示条带档位和翻屏动作）
+
 ### 墨水屏审计（M4）
 - **审计方法**：`adb shell screenrecord` 录一段操作 → `ffmpeg -vf mpdecimate` 去重后平铺成一张图，数「一次操作产生了几帧不同画面」。
   瞬切 = 恰好 1 帧。审计时把三个 `*_animation_scale` 设成 1（设备出厂是 0），**做完务必改回 0**

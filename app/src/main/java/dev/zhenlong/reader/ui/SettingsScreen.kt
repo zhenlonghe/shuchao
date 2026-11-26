@@ -85,13 +85,7 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = viewModel()) {
     }
 
     Column(Modifier.fillMaxSize().background(Color.White).stableSystemBarsPadding()) {
-        Row(
-            Modifier.fillMaxWidth().height(48.dp).padding(horizontal = ScreenMargin - BarIconInset),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BarIcon(R.drawable.ic_back, "返回", onBack)
-            Text("设置", fontSize = 18.sp)
-        }
+        TitleBar("设置", onBack)
         val s = settings ?: return@Column
 
         val scanText = when (val st = scan) {
@@ -116,8 +110,8 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = viewModel()) {
         Text(
             "墨案 ${BuildConfig.VERSION_NAME}",
             Modifier.fillMaxWidth().padding(bottom = ScreenMargin),
-            color = Color(0xFF5A5A5A),
-            fontSize = 12.sp,
+            color = SecondaryInk,
+            fontSize = InkType.Small,
             textAlign = TextAlign.Center,
         )
     }
@@ -147,18 +141,19 @@ private fun SettingRow(
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f).padding(start = ScreenMargin, top = 12.dp, bottom = 12.dp)) {
-            Text(label, fontSize = 16.sp)
-            if (detail != null) {
-                Text(detail, Modifier.padding(top = 2.dp), fontSize = 12.sp, lineHeight = 17.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            }
+        // 右侧没有值 / 操作时，说明文字自己让出右边距，不排到屏幕边上
+        val endPad = if (value == null && action == null) ScreenMargin else 0.dp
+        Column(Modifier.weight(1f).padding(start = ScreenMargin, end = endPad, top = 12.dp, bottom = 12.dp)) {
+            Text(label, fontSize = InkType.Body)
+            // 不限行数：路径很长时，最后那句「点这里重新选择」也不能被截掉
+            if (detail != null) Text(detail, Modifier.padding(top = 2.dp), fontSize = InkType.Caption, lineHeight = 19.sp, color = SecondaryInk)
         }
-        if (value != null) Text(value, Modifier.padding(horizontal = ScreenMargin), fontSize = 16.sp)
+        if (value != null) Text(value, Modifier.padding(horizontal = ScreenMargin), fontSize = InkType.Body)
         if (action != null) {
             Text(
                 action,
                 Modifier.clickable(onClick = onAction).padding(horizontal = ScreenMargin, vertical = 16.dp),
-                fontSize = 16.sp,
+                fontSize = InkType.Body,
                 textDecoration = TextDecoration.Underline,
             )
         }
