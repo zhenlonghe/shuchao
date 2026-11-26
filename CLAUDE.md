@@ -140,7 +140,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
   写入要 SAF **写授权**：`setLibraryRoot` 现在拿 READ|WRITE；老安装只有读，写失败时设置页提示「点这里重新选择一次书库文件夹」（真机已走过一遍）
 - 坑：划线底色**必须和字分两层 Canvas**（`ChapterLayout.drawMarks` 在下、`draw` 在上）。同一个 Canvas 里先 drawRect 再画描边加粗的字，HWUI 画出的整页字会细一档（画笔设置没变，截图对比确认）
 - 点了颜色 / 删除时先按改好的样子画（`pendingEdit`），等库里回来再换真数据：否则墨水屏多刷一次没划线的页
-- 页脚左侧时间后面是**小闪电 + 电量百分数**（「⚡86%」，用户 2026-11-03 改的，取代 11-02 的电池图标；闪电是自绘实心 Path），跟 TIME_TICK 每分钟问一次 `BatteryManager`，不听 BATTERY_CHANGED
+- 页脚左侧是「小钟 时间　小电池 电量%」（用户 2026-11-26，取代 11-03 的闪电；两个图标都是自绘 Canvas，电池按电量填黑，充不充电都显示电池——插着线自己看得到）。页眉章名前是三道横线（同「目录」按钮），页脚右侧进度前是一页折角纸（只描线，和填黑的电池区分）。跟 TIME_TICK 每分钟问一次 `BatteryManager`，不听 BATTERY_CHANGED
 - **作者**平时不显示，只在呼出工具条时写在书名右边（灰字）
 
 ### 文字 / 漫画模式（M3）

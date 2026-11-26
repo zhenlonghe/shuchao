@@ -45,8 +45,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextDecoration
@@ -419,7 +421,7 @@ private fun ReaderStyle.toPreferences(fonts: List<UserFont>) = EpubPreferences(
 )
 
 /**
- * 页脚：左系统时间 + 小闪电和电量百分数（用户 2026-11-03，取代 11-02 的电池图标；闪电把它和右边的阅读百分比区分开），
+ * 页脚：左「🕘 时间  🔋 电量%」，两个小图标是自绘的（用户 2026-11-26；电池图标把电量和右边的阅读百分比区分开，充不充电都是电池），
  * 右全书的「当前页/总页数 · 百分比」（用户 2026-10-29 要的全书进度；和书架上的进度同源）。
  */
 @Composable
@@ -427,32 +429,95 @@ internal fun PageFooter(info: PageInfo?) {
     val tick = minuteTick()
     Box(Modifier.fillMaxWidth().height(FooterHeight).padding(horizontal = ScreenMargin)) {
         Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
+            val percent = batteryPercent(tick)
+            ClockIcon()
+            Spacer(Modifier.width(3.dp))
             Text(currentTime(tick), fontSize = InkType.PageChrome)
-            Spacer(Modifier.width(8.dp))
-            Bolt()
-            Spacer(Modifier.width(2.dp))
-            Text("${batteryPercent(tick)}%", fontSize = InkType.PageChrome)
+            Spacer(Modifier.width(10.dp))
+            BatteryIcon(percent)
+            Spacer(Modifier.width(3.dp))
+            Text("$percent%", fontSize = InkType.PageChrome)
         }
-        Text(info?.let { "$it · ${it.percent}%" }.orEmpty(), Modifier.align(Alignment.CenterEnd), fontSize = InkType.PageChrome)
+        if (info != null) {
+            Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
+                PageIcon()
+                Spacer(Modifier.width(3.dp))
+                Text("$info · ${info.percent}%", fontSize = InkType.PageChrome)
+            }
+        }
     }
 }
 
-/** 电量前的小闪电：实心黑色，比 11sp 的数字略矮，和数字的字身对齐。 */
+/** 进度前的一页纸：竖长方形，右上角折一个角（外框 + 折痕），只描线不填色——和按量填黑的电池分开。 */
 @Composable
-private fun Bolt() {
-    Canvas(Modifier.size(width = 5.5.dp, height = 9.dp)) {
+private fun PageIcon() {
+    Canvas(Modifier.size(width = 7.dp, height = 8.dp)) {
+        val stroke = 1.dp.toPx()
+        val half = stroke / 2
         val w = size.width
         val h = size.height
-        val path = Path().apply {
-            moveTo(w * 0.62f, 0f)
-            lineTo(0f, h * 0.58f)
-            lineTo(w * 0.44f, h * 0.58f)
-            lineTo(w * 0.34f, h)
-            lineTo(w, h * 0.40f)
-            lineTo(w * 0.56f, h * 0.40f)
+        val fold = w * 0.4f
+        val outline = Path().apply {
+            moveTo(half, half)
+            lineTo(w - fold, half)
+            lineTo(w - half, fold)
+            lineTo(w - half, h - half)
+            lineTo(half, h - half)
             close()
         }
-        drawPath(path, Color.Black)
+        drawPath(outline, Color.Black, style = Stroke(stroke))
+        val crease = Path().apply {
+            moveTo(w - fold, half)
+            lineTo(w - fold, fold)
+            lineTo(w - half, fold)
+        }
+        drawPath(crease, Color.Black, style = Stroke(stroke))
+    }
+}
+
+/** 章名前的三道横线：和底栏「目录」按钮同一个图形，按页脚图标的尺寸重画（24dp 的图标缩到这么小线会太细）。 */
+@Composable
+private fun ChapterIcon() {
+    Canvas(Modifier.size(8.dp)) {
+        // 线宽和位置都取整到像素：差半个像素，墨水屏上那道线就成了灰的
+        val stroke = 1.dp.toPx().roundToInt().coerceAtLeast(1).toFloat()
+        val step = ((size.height - stroke) / 2).roundToInt()
+        for (i in 0 until 3) {
+            val y = stroke / 2 + step * i
+            drawLine(Color.Black, Offset(0f, y), Offset(size.width, y), strokeWidth = stroke)
+        }
+    }
+}
+
+/** 时间前的小钟：1dp 黑圈 + 指向 3 点的时针、指向 12 点的分针，和电池一样高。 */
+@Composable
+private fun ClockIcon() {
+    Canvas(Modifier.size(8.dp)) {
+        val stroke = 1.dp.toPx()
+        val r = size.minDimension / 2
+        drawCircle(Color.Black, r - stroke / 2, center, style = Stroke(stroke))
+        drawLine(Color.Black, center, Offset(center.x, center.y - r * 0.55f), strokeWidth = stroke)
+        drawLine(Color.Black, center, Offset(center.x + r * 0.45f, center.y), strokeWidth = stroke)
+    }
+}
+
+/**
+ * 电量前的小电池：横放，1dp 黑色外框 + 右侧小凸头，里面按电量填黑（留 1dp 白边，低电量至少一丝）。
+ * 比 11sp 的数字略矮。
+ */
+@Composable
+private fun BatteryIcon(percent: Int) {
+    Canvas(Modifier.size(width = 13.dp, height = 8.dp)) {
+        val stroke = 1.dp.toPx()
+        val nub = 1.5.dp.toPx()
+        val bodyW = size.width - nub
+        drawRect(Color.Black, Offset(stroke / 2, stroke / 2), Size(bodyW - stroke, size.height - stroke), style = Stroke(stroke))
+        val nubH = size.height * 0.45f
+        drawRect(Color.Black, Offset(bodyW, (size.height - nubH) / 2), Size(nub, nubH))
+        val gap = stroke * 2   // 外框 + 1dp 白边
+        val innerW = bodyW - gap * 2
+        val fill = innerW * (percent / 100f).coerceIn(0.08f, 1f)
+        drawRect(Color.Black, Offset(gap, gap), Size(fill, size.height - gap * 2))
     }
 }
 
@@ -460,13 +525,13 @@ private fun Bolt() {
 @Composable
 internal fun PageHeader(chapter: String?) {
     Box(Modifier.fillMaxWidth().height(HeaderHeight).padding(horizontal = ScreenMargin)) {
-        Text(
-            chapter.orEmpty(),
-            Modifier.align(Alignment.CenterStart),
-            fontSize = InkType.PageChrome,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (!chapter.isNullOrEmpty()) {
+            Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
+                ChapterIcon()
+                Spacer(Modifier.width(4.dp))
+                Text(chapter, fontSize = InkType.PageChrome, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }
 
