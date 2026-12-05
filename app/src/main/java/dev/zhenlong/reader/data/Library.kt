@@ -23,12 +23,16 @@ sealed interface ShelfItem {
 }
 
 /**
- * 顶层书架的顺序：读过的在前，按最近阅读倒序（一套按套内最近读的那一卷算）；没读过的在后，保持原来的书名顺序。
- * 只给顶层用；套内按卷序，读漫画是顺着卷读的。
+ * 顶层书架的顺序：置顶的最前（后置顶的在前）；其余读过的在前，按最近阅读倒序（一套按套内最近读的那一卷算）；
+ * 没读过的在后，保持原来的书名顺序。只给顶层用；套内按卷序，读漫画是顺着卷读的。
  */
-fun arrangeByRecent(items: List<ShelfItem>, reads: Map<String, ReadState>): List<ShelfItem> =
+fun arrangeByRecent(items: List<ShelfItem>, reads: Map<String, ReadState>, pinned: Map<String, Long> = emptyMap()): List<ShelfItem> =
     items.map { it to lastRead(it, reads)?.lastOpenedAt }
-        .sortedByDescending { it.second ?: Long.MIN_VALUE }   // 稳定排序：没读过的之间保持原顺序
+        .sortedWith(
+            // 稳定排序：没读过的之间保持原顺序
+            compareByDescending<Pair<ShelfItem, Long?>> { pinned[it.first.key] ?: Long.MIN_VALUE }
+                .thenByDescending { it.second ?: Long.MIN_VALUE },
+        )
         .map { it.first }
 
 /**
@@ -49,10 +53,16 @@ private fun lastRead(item: ShelfItem, reads: Map<String, ReadState>): ReadState?
     is ShelfItem.Set -> item.volumeIds.mapNotNull(reads::get).maxByOrNull { it.lastOpenedAt }
 }
 
-/** 排好序的书库快照（SPEC §4 排序规则）。 */
-class Library(books: List<Book>, series: List<Series>) {
+/**
+ * 排好序的书库快照（SPEC §4 排序规则）。移出书架的（[ShelfMark.hidden]）不进 [top] / [bySeries]，只在 [all]（搜索）里。
+ */
+class Library(books: List<Book>, series: List<Series>, marks: List<ShelfMark> = emptyList()) {
     /** 书名自然排序；顶层书架实际显示的顺序是 [arrangeByRecent] 之后的。 */
     val top: List<ShelfItem>
+    /** 置顶的项 → 置顶时间。 */
+    val pinned: Map<String, Long> = marks.mapNotNull { m -> m.pinnedAt?.let { m.key to it } }.toMap()
+    /** 移出书架的项（单本 / 一套 / 套内一卷的 key）。 */
+    val hidden: Set<String> = marks.filter { it.hidden }.mapTo(HashSet()) { it.key }
     val bySeries: Map<String, List<ShelfItem>>
     val seriesNames: Map<String, String> = series.associate { it.id to it.name }
     val all: List<Book>
@@ -64,10 +74,13 @@ class Library(books: List<Book>, series: List<Series>) {
     init {
         val order = NaturalOrder()
         all = books.sortedWith(compareBy(order) { it.title })
-        val grouped = all.groupBy { it.seriesId }   // 组内沿用 all 的顺序
+        val grouped = all.filter { it.id !in hidden }.groupBy { it.seriesId }   // 组内沿用 all 的顺序
         top = (grouped[null].orEmpty().map { ShelfItem.Single(it) } +
-            series.mapNotNull { s -> grouped[s.id]?.let { v -> ShelfItem.Set(s, v.map { it.id }) } })
+            series.filter { it.id !in hidden }.mapNotNull { s -> grouped[s.id]?.let { v -> ShelfItem.Set(s, v.map { it.id }) } })
             .sortedWith(compareBy(order) { it.title })
         bySeries = series.associate { s -> s.id to grouped[s.id].orEmpty().map { ShelfItem.Single(it) } }
     }
+
+    /** 这本书现在不在书架上：自己被移出，或者它所在的那一套被移出。 */
+    fun isHidden(book: Book): Boolean = book.id in hidden || book.seriesId in hidden
 }

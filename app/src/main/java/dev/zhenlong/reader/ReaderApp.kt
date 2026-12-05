@@ -68,7 +68,7 @@ class ReaderApp : Application() {
         // 进程一起来就开库、读偏好，和 Activity / Compose 初始化并行（冷启动 < 1s，SPEC §9）
         // WhileSubscribed：阅读时书架不在前台，翻页写进度不会触发整库重排；
         // 先挂一个一次性订阅把加载提前到此刻，5s 内书架会接上
-        library = combine(db.dao().observeBooks(), db.dao().observeSeries(), ::Library)
+        library = combine(db.dao().observeBooks(), db.dao().observeSeries(), db.dao().observeShelfMarks(), ::Library)
             .onEach { preloadCovers(firstScreenCovers(it, it.reads)) }
             .flowOn(Dispatchers.Default)
             .stateIn(appScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -135,7 +135,7 @@ class ReaderApp : Application() {
      * 而不是先出文字、下一帧再补图（墨水屏上是两次刷新）。
      */
     private fun firstScreenCovers(library: Library, reads: Map<String, ReadState>): List<String> =
-        arrangeByRecent(library.top, reads).take(FIRST_SCREEN_ITEMS).mapNotNull { it.coverPath }
+        arrangeByRecent(library.top, reads, library.pinned).take(FIRST_SCREEN_ITEMS).mapNotNull { it.coverPath }
 
     private suspend fun preloadCovers(paths: List<String>) = coroutineScope {
         paths.map { path -> async { imageLoader.execute(coverRequest(this@ReaderApp, path)) } }.awaitAll()

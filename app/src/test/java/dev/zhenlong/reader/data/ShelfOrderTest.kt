@@ -26,6 +26,24 @@ class ShelfOrderTest {
         assertEquals(listOf("s", "a", "z"), arrangeByRecent(items, reads).map { it.key })
     }
 
+    @Test fun pinnedFirstLatestPinFirst() {
+        val items = listOf(single("a"), single("b"), single("c"), single("d"))
+        val reads = mapOf(read("d", 10))
+        val pinned = mapOf("a" to 1L, "c" to 2L)
+        assertEquals(listOf("c", "a", "d", "b"), arrangeByRecent(items, reads, pinned).map { it.key })
+    }
+
+    @Test fun hiddenLeaveShelfButStayInSearch() {
+        val books = listOf(book("a"), book("b"), book("s1", "s"), book("s2", "s"), book("t1", "t"))
+        val series = listOf(Series("s", "", "s", null), Series("t", "", "t", null))
+        val marks = listOf(ShelfMark("a", null, true), ShelfMark("s1", null, true), ShelfMark("t", null, true))
+        val lib = Library(books, series, marks)
+        assertEquals(listOf("b", "s"), lib.top.map { it.key })
+        assertEquals(listOf("s2"), (lib.top[1] as ShelfItem.Set).volumeIds)
+        assertEquals(5, lib.all.size)
+        assertEquals(true, lib.isHidden(book("t1", "t")))
+    }
+
     @Test fun nothingReadKeepsOrder() {
         val items = listOf(single("a"), set("s", "s1"), single("b"))
         assertEquals(items, arrangeByRecent(items, emptyMap()))

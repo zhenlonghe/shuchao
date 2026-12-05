@@ -57,6 +57,26 @@ interface LibraryDao {
     @Query("DELETE FROM Series")
     suspend fun clearSeries()
 
+    @Query("DELETE FROM Series WHERE id = :id")
+    suspend fun deleteSeries(id: String)
+
+    @Query("SELECT * FROM ShelfMark")
+    fun observeShelfMarks(): Flow<List<ShelfMark>>
+
+    @Upsert
+    suspend fun upsertShelfMark(mark: ShelfMark)
+
+    @Query("DELETE FROM ShelfMark WHERE `key` IN (:keys)")
+    suspend fun deleteShelfMarks(keys: List<String>)
+
+    /** 从书库文件夹里删掉之后：书、套、置顶 / 移出记录一起清掉。划线照旧保留（同 [clearAll]）。 */
+    @Transaction
+    suspend fun forgetDeleted(bookIds: List<String>, seriesId: String?) {
+        bookIds.chunked(500).forEach { deleteBooks(it) }
+        if (seriesId != null) deleteSeries(seriesId)
+        (bookIds + listOfNotNull(seriesId)).chunked(500).forEach { deleteShelfMarks(it) }
+    }
+
     @Query("DELETE FROM Book")
     suspend fun clearBooks()
 
@@ -95,7 +115,7 @@ interface LibraryDao {
     }
 }
 
-@Database(entities = [Book::class, Series::class, Highlight::class], version = 4, exportSchema = false)
+@Database(entities = [Book::class, Series::class, Highlight::class, ShelfMark::class], version = 5, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): LibraryDao
 
@@ -126,8 +146,15 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v5：置顶 / 移出书架。 */
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `ShelfMark` (`key` TEXT NOT NULL, `pinnedAt` INTEGER, `hidden` INTEGER NOT NULL, PRIMARY KEY(`key`))")
+            }
+        }
+
         fun open(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "library.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
     }
 }

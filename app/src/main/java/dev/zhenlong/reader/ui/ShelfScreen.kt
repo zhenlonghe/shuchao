@@ -9,6 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,7 +48,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
@@ -65,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -123,7 +127,8 @@ fun ShelfScreen(
     val reads: Map<String, ReadState> = freshReads ?: ui.reads
     // 顶层书架（含刚点开搜索、还没输字时）按最近阅读排；套内按卷序，搜索结果按书名
     val topLevel = ui.seriesName == null && ui.query.isNullOrBlank()
-    val items = if (topLevel) remember(ui.items, reads) { arrangeByRecent(ui.items, reads) } else ui.items
+    val items = if (topLevel) remember(ui.items, reads, ui.pinned) { arrangeByRecent(ui.items, reads, ui.pinned) } else ui.items
+    var menuFor by remember { mutableStateOf<ShelfItem?>(null) }
     val scan = ui.scan
     val message: Pair<String, (() -> Unit)?>? = when {
         // 已经有书时扫描（下拉刷新）不换掉书架，只在顶栏写一句：整屏换成提示再换回来，墨水屏要多刷两次
@@ -145,31 +150,48 @@ fun ShelfScreen(
         if (ui.query != null) vm.closeSearch() else vm.closeSeries()
     }
 
-    Column(Modifier.fillMaxSize().background(Color.White).stableSystemBarsPadding().imePadding()) {
-        when {
-            ui.query != null -> SearchBar(initial = ui.query, onQuery = vm::setQuery, onClose = vm::closeSearch)
-            ui.seriesName != null -> SeriesBar(ui.seriesName, onBack = vm::closeSeries)
-            else -> SearchPill(hint = status.orEmpty(), onSearch = vm::startSearch, onSettings = onOpenSettings)
-        }
-        Box(Modifier.fillMaxSize()) {
-            if (message != null) {
-                CenterText(message.first, message.second)
-            } else {
-                PagedGrid(
-                    items = items,
-                    // 顶层书架封面下是进度条：书名封面上已经有了。套内（区别只在「卷01」）和搜索（要看哪个字匹配上）仍写书名
-                    progressOf = if (ui.seriesName == null && ui.query == null) { item -> shelfProgress(item, reads) } else null,
-                    page = ui.page,
-                    onPage = vm::setPage,
-                    onPullDownAtTop = { if (topLevel && ui.query == null) vm.rescan() },
-                    onClick = { item ->
-                        when (item) {
-                            is ShelfItem.Single -> onOpenBook(item.book)
-                            is ShelfItem.Set -> vm.openSeries(item.series.id)
-                        }
-                    },
-                )
+    Box(Modifier.fillMaxSize().background(Color.White).stableSystemBarsPadding().imePadding()) {
+        Column(Modifier.fillMaxSize()) {
+            when {
+                ui.query != null -> SearchBar(initial = ui.query, onQuery = vm::setQuery, onClose = vm::closeSearch)
+                ui.seriesName != null -> SeriesBar(ui.seriesName, onBack = vm::closeSeries)
+                else -> SearchPill(hint = status.orEmpty(), onSearch = vm::startSearch, onSettings = onOpenSettings)
             }
+            Box(Modifier.fillMaxSize()) {
+                if (message != null) {
+                    CenterText(message.first, message.second)
+                } else {
+                    PagedGrid(
+                        items = items,
+                        // 置顶标记只在顶层画：顶层的顺序才受置顶影响
+                        isPinned = { topLevel && ui.query == null && it.key in ui.pinned },
+                        // 顶层书架封面下是进度条：书名封面上已经有了。套内（区别只在「卷01」）和搜索（要看哪个字匹配上）仍写书名
+                        progressOf = if (ui.seriesName == null && ui.query == null) { item -> shelfProgress(item, reads) } else null,
+                        page = ui.page,
+                        onPage = vm::setPage,
+                        onPullDownAtTop = { if (topLevel && ui.query == null) vm.rescan() },
+                        onClick = { item ->
+                            when (item) {
+                                is ShelfItem.Single -> onOpenBook(item.book)
+                                is ShelfItem.Set -> vm.openSeries(item.series.id)
+                            }
+                        },
+                        onLongClick = { menuFor = it },
+                    )
+                }
+            }
+        }
+        menuFor?.let { item ->
+            // 顶层：置顶 / 移出；套内：移出这一卷；搜索：结果里也有不在书架上的书，按它现在的状态给「加入」或「移出」
+            val actions = buildList {
+                if (topLevel && ui.query == null) {
+                    val pinned = item.key in ui.pinned
+                    add(ShelfAction(if (pinned) "取消置顶" else "置顶") { vm.setPinned(item, !pinned) })
+                }
+                val hidden = ui.isHidden(item)
+                add(ShelfAction(if (hidden) "加入书架" else "移出书架") { vm.setOnShelf(item, hidden) })
+            }
+            ShelfItemMenu(item, actions, onDelete = { onResult -> vm.delete(item, onResult) }, onDismiss = { menuFor = null })
         }
     }
 }
@@ -308,11 +330,13 @@ private fun CenterText(text: String, onClick: (() -> Unit)? = null) {
 @Composable
 private fun PagedGrid(
     items: List<ShelfItem>,
+    isPinned: (ShelfItem) -> Boolean,
     progressOf: ((ShelfItem) -> Float?)?,
     page: Int,
     onPage: (Int) -> Unit,
     onPullDownAtTop: () -> Unit,
     onClick: (ShelfItem) -> Unit,
+    onLongClick: (ShelfItem) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // 封面下的说明：顶层只有一道进度条，套内 / 搜索是一行书名。封面尺寸由宽度定（三种视图一样大），说明省下的高度归入留白
@@ -365,7 +389,7 @@ private fun PagedGrid(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         for (c in 0 until COLUMNS) {
                             val item = items.getOrNull(start + r * COLUMNS + c)
-                            if (item != null) Cell(item, progressOf, coverWidth, coverHeight) { onClick(item) }
+                            if (item != null) Cell(item, isPinned(item), progressOf, coverWidth, coverHeight, onLongClick = { onLongClick(item) }) { onClick(item) }
                             else Spacer(Modifier.width(coverWidth))
                         }
                     }
@@ -386,17 +410,23 @@ private fun PagedGrid(
  * 反相根本来不及显示，只多一帧。白页本身就是「点中了」的反馈。
  */
 @Composable
-private fun Cell(item: ShelfItem, progressOf: ((ShelfItem) -> Float?)?, coverWidth: Dp, coverHeight: Dp, onClick: () -> Unit) {
+private fun Cell(item: ShelfItem, pinned: Boolean, progressOf: ((ShelfItem) -> Float?)?, coverWidth: Dp, coverHeight: Dp, onLongClick: () -> Unit, onClick: () -> Unit) {
     // 顶层只画封面和进度线：给读屏补上书名、册数和进度（子元素的文字不再单独读）
     val progress = progressOf?.invoke(item)
     val description = buildString {
+        if (pinned) append("置顶，")
         append(item.title)
         if (item is ShelfItem.Set) append("，共 ${item.count} 本")
         if (progress != null) append("，已读 ${(progress * 100).roundToInt()}%")
     }
     Column(
-        Modifier.width(coverWidth).clickable(onClick = onClick)
-            .clearAndSetSemantics { contentDescription = description; role = Role.Button },
+        // 长按 = 置顶 / 移出书架 / 删除（ShelfItemMenu）
+        Modifier.width(coverWidth).combinedClickable(onLongClick = onLongClick, onClick = onClick)
+            .clearAndSetSemantics {
+                contentDescription = description
+                role = Role.Button
+                onLongClick("更多操作") { onLongClick(); true }
+            },
     ) {
         Box(Modifier.size(coverWidth, coverHeight)) {
             val path = item.coverPath
@@ -416,6 +446,7 @@ private fun Cell(item: ShelfItem, progressOf: ((ShelfItem) -> Float?)?, coverWid
                     )
                 }
             }
+            if (pinned) PinBadge(Modifier.align(Alignment.TopStart).padding(BadgeInset))
             if (item is ShelfItem.Set) CountBadge(item.count, Modifier.align(Alignment.TopEnd).padding(BadgeInset))
         }
         if (progressOf != null) {
@@ -463,6 +494,31 @@ private fun ProgressCaption(progress: Float?) {
 private val ProgressDash = 3.dp
 private val ProgressDashWidth = 1.5.dp
 private const val MinProgressFill = 0.03f
+
+/**
+ * 置顶标记（用户 2026-12-05）：封面左上角，和右上角的册数角标同一套样子（白底黑边圆），里面一枚斜着的图钉。
+ */
+@Composable
+private fun PinBadge(modifier: Modifier) {
+    Canvas(modifier.size(BadgeSize).background(Color.White, CircleShape).border(OnePx, Color.Black, CircleShape)) {
+        val u = size.minDimension / 26f   // 按 26dp 的格子画
+        rotate(45f) {
+            val cx = center.x
+            val top = center.y - 7.5f * u
+            // 钉帽 + 钉身（上窄下宽的梯形）+ 托盘 + 钉尖
+            drawRect(Color.Black, Offset(cx - 3.5f * u, top), Size(7f * u, 2f * u))
+            drawPath(
+                Path().apply {
+                    moveTo(cx - 2.2f * u, top + 2f * u); lineTo(cx + 2.2f * u, top + 2f * u)
+                    lineTo(cx + 3.2f * u, top + 8f * u); lineTo(cx - 3.2f * u, top + 8f * u); close()
+                },
+                Color.Black,
+            )
+            drawRect(Color.Black, Offset(cx - 5f * u, top + 8f * u), Size(10f * u, 1.6f * u))
+            drawLine(Color.Black, Offset(cx, top + 9.6f * u), Offset(cx, top + 15f * u), strokeWidth = 1.4f * u)
+        }
+    }
+}
 
 /** 成套条目的册数：封面右上角一枚白底黑边的圆形角标，在深浅封面上都看得清；三位数会拉成胶囊。 */
 @Composable

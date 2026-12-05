@@ -63,3 +63,15 @@ data class Highlight(
     val createdAt: Long,
     val chapterTitle: String? = null,   // 划线时所在章的目录标题（v4 起），导出的文本文件里用；之前的划线是 null
 )
+
+/**
+ * 用户对书架上一项（单本 / 一套 / 套内一卷，[key] = [ShelfItem.key]）的安排：置顶、移出书架。
+ * 单独一张表，不放进 Book / Series：Series 每次扫描整表重建，扫描也不该碰用户状态。
+ * 文件还在、只是不上书架（[hidden]）的书照样能搜到，搜索里长按可以加回来。
+ */
+@Entity
+data class ShelfMark(
+    @PrimaryKey val key: String,
+    val pinnedAt: Long?,              // 非 null = 置顶；越晚置顶的越靠前
+    val hidden: Boolean,
+)
