@@ -190,9 +190,7 @@ class ReaderHostViewModel(app: Application, savedState: SavedStateHandle) : Andr
     }
 
     private fun typefaceOf(style: ReaderStyle): Typeface = when (style.font) {
-        ReaderFont.SERIF -> Typeface.SERIF
-        ReaderFont.SANS -> Typeface.SANS_SERIF
-        ReaderFont.PUBLISHER -> Typeface.DEFAULT
+        ReaderFont.SYSTEM -> Typeface.DEFAULT
         // 直接映射字体文件：20MB 的字体也是瞬间的事。文件不在了（被删 / 授权被撤）退回默认
         ReaderFont.CUSTOM -> _fonts.value.firstOrNull { it.fileName == style.customFont }?.let { font ->
             typefaces.getOrPut(font.uri.toString()) {   // 键用 URI：换了字体文件夹后同名字体不串

@@ -9,11 +9,12 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-enum class ReaderFont(val label: String) { PUBLISHER("默认"), SERIF("衬线"), SANS("无衬线"), CUSTOM("") }
+/** 系统字体，或字体文件夹里的一个文件（用户 2026-12-06 去掉了衬线 / 无衬线；存着旧值的读出来是 SYSTEM）。 */
+enum class ReaderFont { SYSTEM, CUSTOM }
 /** 文字书排版，全局生效（SPEC §5.4）。除字体外都是滑块上的档位。 */
 data class ReaderStyle(
     val fontSizeStep: Int = DEFAULT_FONT_STEP,
-    val font: ReaderFont = ReaderFont.PUBLISHER,
+    val font: ReaderFont = ReaderFont.SYSTEM,
     val customFont: String? = null,          // font == CUSTOM 时：字体文件夹里的文件名
     val fontWeightStep: Int = 0,
     val lineHeightStep: Int = DEFAULT_LINE_STEP,

@@ -90,7 +90,7 @@ import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import dev.zhenlong.reader.ui.batteryPercent
+import dev.zhenlong.reader.ui.stableSystemBarsPadding
 import dev.zhenlong.reader.ui.currentTime
 import dev.zhenlong.reader.ui.minuteTick
 import dev.zhenlong.reader.ui.ScreenMargin
@@ -118,7 +118,11 @@ import org.readium.r2.shared.publication.indexOfFirstWithHref
 import org.readium.r2.shared.util.AbsoluteUrl
 
 private const val NAVIGATOR_TAG = "epub-navigator"
-private val FooterHeight = 22.dp
+/** 页眉 / 页脚那行小字自身占的高度。 */
+private val ChromeLineHeight = 22.dp
+/** 页眉 / 页脚离屏幕上下缘的距离：贴着边太局促，留一截，小字和左右 24dp 边距看上去更像一个框。 */
+private val ChromeEdgeInset = 10.dp
+private val FooterHeight = ChromeLineHeight + ChromeEdgeInset
 internal val HeaderHeight = FooterHeight
 
 /**
@@ -135,7 +139,7 @@ internal fun topMarginDp(verticalMarginDp: Int): Int =
 private const val FOOTER_GAP_DP = 6
 private const val REFLOW_SETTLE_MS = 600L
 private const val REVEAL_DELAY_MS = 120L
-private const val FONT_ROWS = 5
+private const val FONT_ROWS = 2
 private val SliderThumbRadius = 9.dp
 
 /** 选字体文件夹时，让系统选择器直接落在 /sdcard/Fonts。 */
@@ -147,9 +151,9 @@ private const val PAGE_INFO_JS =
 
 /**
  * 底栏的两个面板（用户 2026-11-01 要求把字号 / 字体 / 粗细 / 行距 / 边距重新归组）：
- * 字体 = 字体 · 字号 · 粗细（字本身）；版式 = 行距 · 左右 · 上下（字在页上怎么排）。[FONT_LIST] 是从「字体」那一行点进去的字体列表。
+ * 字体 = 字体方块 · 字号 · 粗细（字本身）；版式 = 行距 · 左右 · 上下（字在页上怎么排）。
  */
-internal enum class Panel { TYPE, LAYOUT, FONT_LIST }
+internal enum class Panel { TYPE, LAYOUT }
 
 internal sealed interface Chrome {
     data object Hidden : Chrome
@@ -233,6 +237,17 @@ private fun Immersive() {
     }
 }
 
+/** 工具条出现时露出系统状态栏（用户 2026-12-06：看电量），收起时再藏回去。 */
+@Composable
+private fun ShowStatusBar() {
+    val activity = LocalContext.current as MainActivity
+    DisposableEffect(Unit) {
+        val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        controller.show(WindowInsetsCompat.Type.statusBars())
+        onDispose { controller.hide(WindowInsetsCompat.Type.statusBars()) }
+    }
+}
+
 @Composable
 private fun ReaderContent(ready: ReaderState.Ready, vm: ReaderViewModel, onMode: (BookKind) -> Unit, exit: () -> Unit) {
     val activity = LocalContext.current as MainActivity
@@ -255,7 +270,7 @@ private fun ReaderContent(ready: ReaderState.Ready, vm: ReaderViewModel, onMode:
     BackHandler {
         when (val c = chrome) {
             Chrome.Hidden -> exit()
-            is Chrome.Bars -> chrome = when (c.panel) { null -> Chrome.Hidden; Panel.FONT_LIST -> Chrome.Bars(Panel.TYPE); else -> Chrome.Bars() }
+            is Chrome.Bars -> chrome = if (c.panel == null) Chrome.Hidden else Chrome.Bars()
             Chrome.Toc -> chrome = Chrome.Bars()
         }
     }
@@ -410,9 +425,7 @@ private fun ReaderStyle.toPreferences(fonts: List<UserFont>) = EpubPreferences(
     backgroundColor = ReadiumColor(AndroidColor.WHITE),
     fontSize = fontScale,
     fontFamily = when (font) {
-        ReaderFont.SERIF -> FontFamily.SERIF
-        ReaderFont.SANS -> FontFamily.SANS_SERIF
-        ReaderFont.PUBLISHER -> null
+        ReaderFont.SYSTEM -> null   // 原版模式下 = 出版商指定的字体，没指定就是系统字体
         // 字体文件不在了（被删 / 授权被撤）就退回出版商默认
         ReaderFont.CUSTOM -> fonts.firstOrNull { it.fileName == customFont }?.let { FontFamily(it.family) }
     },
@@ -421,116 +434,23 @@ private fun ReaderStyle.toPreferences(fonts: List<UserFont>) = EpubPreferences(
 )
 
 /**
- * 页脚：左「🕘 时间  🔋 电量%」，两个小图标是自绘的（用户 2026-11-26；电池图标把电量和右边的阅读百分比区分开，充不充电都是电池），
- * 右全书的「当前页/总页数 · 百分比」（用户 2026-10-29 要的全书进度；和书架上的进度同源）。
+ * 页脚：左时间，右全书「当前页/总页数」（用户 2026-12-06：去掉小图标、电量和百分比，电量呼出工具条时看系统状态栏）。
  */
 @Composable
 internal fun PageFooter(info: PageInfo?) {
     val tick = minuteTick()
-    Box(Modifier.fillMaxWidth().height(FooterHeight).padding(horizontal = ScreenMargin)) {
-        Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
-            val percent = batteryPercent(tick)
-            ClockIcon()
-            Spacer(Modifier.width(3.dp))
-            Text(currentTime(tick), fontSize = InkType.PageChrome)
-            Spacer(Modifier.width(10.dp))
-            BatteryIcon(percent)
-            Spacer(Modifier.width(3.dp))
-            Text("$percent%", fontSize = InkType.PageChrome)
-        }
-        if (info != null) {
-            Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
-                PageIcon()
-                Spacer(Modifier.width(3.dp))
-                Text("$info · ${info.percent}%", fontSize = InkType.PageChrome)
-            }
-        }
-    }
-}
-
-/** 进度前的一页纸：竖长方形，右上角折一个角（外框 + 折痕），只描线不填色——和按量填黑的电池分开。 */
-@Composable
-private fun PageIcon() {
-    Canvas(Modifier.size(width = 7.dp, height = 8.dp)) {
-        val stroke = 1.dp.toPx()
-        val half = stroke / 2
-        val w = size.width
-        val h = size.height
-        val fold = w * 0.4f
-        val outline = Path().apply {
-            moveTo(half, half)
-            lineTo(w - fold, half)
-            lineTo(w - half, fold)
-            lineTo(w - half, h - half)
-            lineTo(half, h - half)
-            close()
-        }
-        drawPath(outline, Color.Black, style = Stroke(stroke))
-        val crease = Path().apply {
-            moveTo(w - fold, half)
-            lineTo(w - fold, fold)
-            lineTo(w - half, fold)
-        }
-        drawPath(crease, Color.Black, style = Stroke(stroke))
-    }
-}
-
-/** 章名前的三道横线：和底栏「目录」按钮同一个图形，按页脚图标的尺寸重画（24dp 的图标缩到这么小线会太细）。 */
-@Composable
-private fun ChapterIcon() {
-    Canvas(Modifier.size(8.dp)) {
-        // 线宽和位置都取整到像素：差半个像素，墨水屏上那道线就成了灰的
-        val stroke = 1.dp.toPx().roundToInt().coerceAtLeast(1).toFloat()
-        val step = ((size.height - stroke) / 2).roundToInt()
-        for (i in 0 until 3) {
-            val y = stroke / 2 + step * i
-            drawLine(Color.Black, Offset(0f, y), Offset(size.width, y), strokeWidth = stroke)
-        }
-    }
-}
-
-/** 时间前的小钟：1dp 黑圈 + 指向 3 点的时针、指向 12 点的分针，和电池一样高。 */
-@Composable
-private fun ClockIcon() {
-    Canvas(Modifier.size(8.dp)) {
-        val stroke = 1.dp.toPx()
-        val r = size.minDimension / 2
-        drawCircle(Color.Black, r - stroke / 2, center, style = Stroke(stroke))
-        drawLine(Color.Black, center, Offset(center.x, center.y - r * 0.55f), strokeWidth = stroke)
-        drawLine(Color.Black, center, Offset(center.x + r * 0.45f, center.y), strokeWidth = stroke)
-    }
-}
-
-/**
- * 电量前的小电池：横放，1dp 黑色外框 + 右侧小凸头，里面按电量填黑（留 1dp 白边，低电量至少一丝）。
- * 比 11sp 的数字略矮。
- */
-@Composable
-private fun BatteryIcon(percent: Int) {
-    Canvas(Modifier.size(width = 13.dp, height = 8.dp)) {
-        val stroke = 1.dp.toPx()
-        val nub = 1.5.dp.toPx()
-        val bodyW = size.width - nub
-        drawRect(Color.Black, Offset(stroke / 2, stroke / 2), Size(bodyW - stroke, size.height - stroke), style = Stroke(stroke))
-        val nubH = size.height * 0.45f
-        drawRect(Color.Black, Offset(bodyW, (size.height - nubH) / 2), Size(nub, nubH))
-        val gap = stroke * 2   // 外框 + 1dp 白边
-        val innerW = bodyW - gap * 2
-        val fill = innerW * (percent / 100f).coerceIn(0.08f, 1f)
-        drawRect(Color.Black, Offset(gap, gap), Size(fill, size.height - gap * 2))
+    Box(Modifier.fillMaxWidth().height(FooterHeight).padding(start = ScreenMargin, end = ScreenMargin, bottom = ChromeEdgeInset)) {
+        Text(currentTime(tick), Modifier.align(Alignment.CenterStart), fontSize = InkType.PageChrome)
+        if (info != null) Text(info.toString(), Modifier.align(Alignment.CenterEnd), fontSize = InkType.PageChrome)
     }
 }
 
 /** 页眉：左上角的章名（目录里的标题，文字模式才有；用户 2026-10-29 指定从页脚移上来）。 */
 @Composable
 internal fun PageHeader(chapter: String?) {
-    Box(Modifier.fillMaxWidth().height(HeaderHeight).padding(horizontal = ScreenMargin)) {
+    Box(Modifier.fillMaxWidth().height(HeaderHeight).padding(start = ScreenMargin, end = ScreenMargin, top = ChromeEdgeInset)) {
         if (!chapter.isNullOrEmpty()) {
-            Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
-                ChapterIcon()
-                Spacer(Modifier.width(4.dp))
-                Text(chapter, fontSize = InkType.PageChrome, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+            Text(chapter, Modifier.align(Alignment.CenterStart), fontSize = InkType.PageChrome, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -561,8 +481,10 @@ internal fun Bars(
     onToc: () -> Unit,
 ) {
     val swallowTaps = Modifier.pointerInput(Unit) { detectTapGestures { } }
+    ShowStatusBar()
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.align(Alignment.TopCenter).background(Color.White).then(swallowTaps)) {
+        // 顶栏按「状态栏始终在」让开：状态栏的 inset 比它自己晚一帧到，跟着走顶栏会跳一下、墨水屏多刷一次
+        Column(Modifier.align(Alignment.TopCenter).background(Color.White).then(swallowTaps).stableSystemBarsPadding()) {
             Row(
                 Modifier.fillMaxWidth().height(TopBarHeight).padding(horizontal = ScreenMargin - BarIconInset),
                 verticalAlignment = Alignment.CenterVertically,
@@ -594,8 +516,7 @@ internal fun Bars(
         Column(Modifier.align(Alignment.BottomCenter).background(Color.White).then(swallowTaps)) {
             Rule()
             when (panel) {
-                Panel.TYPE -> TypePanel(mode, style, fonts, onStyle) { onPanel(Panel.FONT_LIST) }
-                Panel.FONT_LIST -> FontPanel(style, fonts, onStyle, onPickFontsFolder) { onPanel(Panel.TYPE) }
+                Panel.TYPE -> TypePanel(mode, style, fonts, onStyle, onPickFontsFolder)
                 Panel.LAYOUT -> LayoutPanel(mode, style, onStyle)
                 null -> {}
             }
@@ -608,12 +529,10 @@ internal fun Bars(
                 BottomButton(R.drawable.ic_toc, "目录", selected = false, onClick = onToc)
                 Spacer(Modifier.weight(1f))
                 if (mode != BookKind.MANGA) {
-                    BottomButton(R.drawable.ic_type, "字体", panel == Panel.TYPE || panel == Panel.FONT_LIST) { onPanel(Panel.TYPE) }
+                    BottomButton(R.drawable.ic_type, "字体", panel == Panel.TYPE) { onPanel(Panel.TYPE) }
                 }
                 BottomButton(R.drawable.ic_layout, "版式", panel == Panel.LAYOUT) { onPanel(Panel.LAYOUT) }
             }
-            // 漫画平时没有页脚（画面全给图），呼出工具条时在最底下补一行时间 / 电量（用户 2026-11-05）；页数已在顶栏
-            if (mode == BookKind.MANGA) PageFooter(null)
         }
     }
 }
@@ -645,22 +564,13 @@ private fun BottomButton(icon: Int, label: String, selected: Boolean, onClick: (
 
 private val BottomMarkGap = 6.dp
 
-/** 字体面板：字体（点进列表）· 字号 · 粗细。粗细只有原生引擎能做（Readium 3.3.0 的 fontWeight 是空实现）。 */
+/**
+ * 字体面板：字体方块 · 字号 · 粗细，一层里全部调完（用户 2026-12-06：不再点进二级列表）。
+ * 粗细只有原生引擎能做（Readium 3.3.0 的 fontWeight 是空实现）。
+ */
 @Composable
-private fun TypePanel(mode: BookKind, style: ReaderStyle, fonts: List<UserFont>, onStyle: (ReaderStyle) -> Unit, onFontList: () -> Unit) {
-    val fontName = when (style.font) {
-        ReaderFont.CUSTOM -> fonts.firstOrNull { it.fileName == style.customFont }?.let(FontNames::of) ?: ReaderFont.PUBLISHER.label
-        else -> style.font.label
-    }
-    Row(
-        Modifier.fillMaxWidth().height(PanelRowHeight).clickable(onClick = onFontList).padding(horizontal = ScreenMargin),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        PanelLabel("字体")
-        Text(fontName, Modifier.weight(1f), fontSize = InkType.Control, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, textAlign = TextAlign.End)
-        Spacer(Modifier.width(4.dp))
-        Image(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(20.dp))
-    }
+private fun TypePanel(mode: BookKind, style: ReaderStyle, fonts: List<UserFont>, onStyle: (ReaderStyle) -> Unit, onPickFolder: () -> Unit) {
+    FontGrid(style, fonts, onStyle, onPickFolder)
     StepSlider(
         "字号", ReaderStyle.FONT_STEPS, style.fontSizeStep,
         less = { Text("A", fontSize = 13.sp) },
@@ -709,28 +619,26 @@ private fun SliderIcon(resId: Int) = Image(painterResource(resId), null, Modifie
 private class FontChoice(val label: String, val family: ComposeFontFamily?, val selected: Boolean, val hint: Boolean = false, val onPick: () -> Unit)
 
 /**
- * 字体列表（用户 2026-11-03，参考微信读书）：三列方块，每块用那个字体本身写出它的名字（name 表里的家族名，见 [FontNames]）。
- * 内置三种在前，字体文件夹里的随后，末块用来授权 / 更换字体文件夹。一屏放不下就整屏分页，右边距里是和书架同款的滚动提示条。
+ * 字体方块（用户 2026-11-03 参考微信读书；12-06 并进字体面板）：三列，每块用那个字体本身写出它的名字（name 表里的家族名，见 [FontNames]）。
+ * 「系统字体」在前，字体文件夹里的随后，末块用来授权 / 更换字体文件夹。两行放不下就整屏分页（上下滑），右边距里是和书架同款的滚动提示条。
  * 选中的那块描黑粗边，其余 #999 细边（不铺灰底：彩膜上浅灰底就是白）。字体名和 Typeface 在 IO 线程按屏读，读好之前先用文件名、默认字体。
  */
 @Composable
-private fun FontPanel(style: ReaderStyle, fonts: List<UserFont>, onStyle: (ReaderStyle) -> Unit, onPickFolder: () -> Unit, onBack: () -> Unit) {
+private fun FontGrid(style: ReaderStyle, fonts: List<UserFont>, onStyle: (ReaderStyle) -> Unit, onPickFolder: () -> Unit) {
     val context = LocalContext.current
     val perPage = FONT_ROWS * FONT_COLUMNS
-    val count = 3 + fonts.size + 1
+    val count = 1 + fonts.size + 1
     val pageCount = (count + perPage - 1) / perPage
     val selectedIndex = when (style.font) {
-        ReaderFont.PUBLISHER -> 0
-        ReaderFont.SERIF -> 1
-        ReaderFont.SANS -> 2
-        ReaderFont.CUSTOM -> fonts.indexOfFirst { it.fileName == style.customFont }.takeIf { it >= 0 }?.plus(3) ?: 0
+        ReaderFont.SYSTEM -> 0
+        ReaderFont.CUSTOM -> fonts.indexOfFirst { it.fileName == style.customFont }.takeIf { it >= 0 }?.plus(1) ?: 0
     }
     var page by remember { mutableIntStateOf(selectedIndex / perPage) }
     val current = page.coerceIn(0, pageCount - 1)
     val turn = { delta: Int -> page = (current + delta).coerceIn(0, pageCount - 1) }
 
     // 这一屏的用户字体：名字 + Typeface。一次读完一屏再换上，只多刷一次
-    val pageFonts = fonts.drop((current * perPage - 3).coerceAtLeast(0)).take(perPage)
+    val pageFonts = fonts.drop((current * perPage - 1).coerceAtLeast(0)).take(perPage)
     val loaded by produceState<Map<String, Pair<String, ComposeFontFamily?>>>(emptyMap(), pageFonts) {
         value = withContext(Dispatchers.IO) {
             pageFonts.associate { f ->
@@ -739,9 +647,8 @@ private fun FontPanel(style: ReaderStyle, fonts: List<UserFont>, onStyle: (Reade
         }
     }
     val choices = listOf(
-        FontChoice(ReaderFont.PUBLISHER.label, ComposeFontFamily.Default, style.font == ReaderFont.PUBLISHER) { onStyle(style.copy(font = ReaderFont.PUBLISHER, customFont = null)) },
-        FontChoice(ReaderFont.SERIF.label, ComposeFontFamily.Serif, style.font == ReaderFont.SERIF) { onStyle(style.copy(font = ReaderFont.SERIF, customFont = null)) },
-        FontChoice(ReaderFont.SANS.label, ComposeFontFamily.SansSerif, style.font == ReaderFont.SANS) { onStyle(style.copy(font = ReaderFont.SANS, customFont = null)) },
+        // 字体文件不在了（被删 / 授权被撤）时实际用的是系统字体，选中框也落在这块
+        FontChoice("系统字体", ComposeFontFamily.Default, selectedIndex == 0) { onStyle(style.copy(font = ReaderFont.SYSTEM, customFont = null)) },
     ) + fonts.map { f ->
         val info = loaded[f.fileName]
         FontChoice(info?.first ?: FontNames.of(f), info?.second, style.font == ReaderFont.CUSTOM && style.customFont == f.fileName) {
@@ -749,17 +656,10 @@ private fun FontPanel(style: ReaderStyle, fonts: List<UserFont>, onStyle: (Reade
         }
     } + FontChoice(if (fonts.isEmpty()) "选择字体文件夹…" else "更换字体文件夹…", null, false, hint = true, onPick = onPickFolder)
 
-    Row(
-        Modifier.fillMaxWidth().height(PanelRowHeight).padding(horizontal = ScreenMargin - BarIconInset),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        BarIcon(R.drawable.ic_back, "返回", onBack)
-        Text("字体", fontSize = InkType.Control)
-    }
     Box(Modifier.fillMaxWidth()) {
         Column(
             Modifier.fillMaxWidth().verticalPageSwipe(current, pageCount) { turn(it) }
-                .padding(start = ScreenMargin, end = ScreenMargin, bottom = FontTileGap * 2),
+                .padding(start = ScreenMargin, end = ScreenMargin, top = FontTileGap * 2, bottom = FontTileGap),
             verticalArrangement = Arrangement.spacedBy(FontTileGap),
         ) {
             // 行数固定：翻到不满的一页时面板高度不跳
@@ -776,7 +676,7 @@ private fun FontPanel(style: ReaderStyle, fonts: List<UserFont>, onStyle: (Reade
         if (pageCount > 1) {
             PageScrollbar(
                 current, pageCount,
-                Modifier.align(Alignment.TopEnd).padding(bottom = FontTileGap * 2).width(ScreenMargin).height(FontTileHeight * FONT_ROWS + FontTileGap * (FONT_ROWS - 1)),
+                Modifier.align(Alignment.TopEnd).padding(top = FontTileGap * 2).width(ScreenMargin).height(FontTileHeight * FONT_ROWS + FontTileGap * (FONT_ROWS - 1)),
             ) { turn(it) }
         }
     }

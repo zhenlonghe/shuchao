@@ -115,7 +115,7 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
         }
         when (val c = chrome) {
             Chrome.Hidden -> if (!ready.text.back()) exit()
-            is Chrome.Bars -> chrome = when (c.panel) { null -> Chrome.Hidden; Panel.FONT_LIST -> Chrome.Bars(Panel.TYPE); else -> Chrome.Bars() }
+            is Chrome.Bars -> chrome = if (c.panel == null) Chrome.Hidden else Chrome.Bars()
             Chrome.Toc -> chrome = Chrome.Bars()
         }
     }
