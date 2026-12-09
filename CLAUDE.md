@@ -7,6 +7,8 @@
 - JDK：`/opt/homebrew/opt/openjdk@17`（已写进 `gradle.properties` 的 `org.gradle.java.home`；shell 里跑 `./gradlew` 前仍需 `export JAVA_HOME=/opt/homebrew/opt/openjdk@17`）
 - Android SDK：`/opt/homebrew/share/android-commandlinetools`（`local.properties`）
 - 真机：墨案 Pantone6，adb 直连。实测是 **Android 14 / API 34**、1072×1448、density 300（≈572×772dp），不是 SPEC 写的 Android 11
+- **局域网 adb**（2026-12-06）：设备 adb shell 是 root，已 `setprop persist.adb.tcp.port 5555`，重启后仍监听。
+  `adb connect 192.168.50.104:5555`（IP 变了就看设备 Wi-Fi 详情）；USB 同时插着时命令要加 `-s`
 - 设备会休眠，截图前先 `adb shell input keyevent KEYCODE_WAKEUP`
 - **`adb shell input tap/swipe` 的坐标和 `screencap` 截图像素 1:1**（2026-10-25 核对过所有点中 / 没点中的记录）。
   早先以为面板横装（installOrientation 270）会让坐标被缩放，是误判：没点中的那几次都点在了封面之间的空隙里。
@@ -142,6 +144,18 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
 - 点了颜色 / 删除时先按改好的样子画（`pendingEdit`），等库里回来再换真数据：否则墨水屏多刷一次没划线的页
 - 页眉页脚（用户 2026-12-06，取代 11-26 的小图标版）：左上章名、左下时间、右下全书「页/总页」，**无图标、无电量、无百分比**；离屏幕上下缘各留 10dp（`ChromeEdgeInset`，原来贴边）。电量靠呼出工具条时**露出系统状态栏**（`Bars` 里的 `ShowStatusBar`，收起再藏；顶栏用 `stableSystemBarsPadding()` 让开，不跟着 inset 跳）。时间跟 TIME_TICK 每分钟刷新
 - **作者**平时不显示，只在呼出工具条时写在书名右边（灰字）
+
+### 阅读时长（用户 2026-12-09）
+- 规则（KOReader 式）：只在阅读页前台计（`ReaderScreen` 的 `LifecycleStartEffect`，熄屏 / 切后台 / 离开即停）；时长 = 相邻两次操作的间隔之和，每段封顶 5 分钟。
+  打点只在 `MainActivity.dispatchTouchEvent`（DOWN）/ `dispatchKeyEvent` 一处，三种模式都覆盖，不碰渲染器
+- `reader/ReadingClock.kt` 纯内存（单调时钟），停表时才写一次库；Room DB v6 `ReadingDay(bookId, day=epochDay, seconds)`（`MIGRATION_5_6`），同书同天累加；删书不删时长
+- 汇总 `data/ReadingStats.kt`（周期区间 / 每天 / 每本 / 热力档位，纯函数有单测），`ReaderApp.readingStats` 常驻、等书库加载完才查
+- **只在一个地方看**（用户定：工具条、长按菜单里的时长试过、撤了，太散）：设置 →「阅读统计」（`ui/StatsScreen.kt`）。
+  顶栏「周 月 年」+「‹ 周期 ›」翻页：周 = 7 根柱；月 = 日历按深浅着色；年 = GitHub 式热力图 + 12 个月柱；下面是这段时间读过的书（按时长），
+  点一本进 `BookStatsScreen`（累计 / 读过几天 / 最近 + 这本书的年热力图和月柱）。热力 4 档固定阈值 15 分 / 半小时 / 1 小时，
+  灰阶 `HeatLevels`（InkTheme 里唯一的颜色例外，最浅 #AAA，#CCC 在彩膜上是白）
+- `Marginalia.txt` 每本书段头「阅读时长：…」（只有有划线的书）
+- 真机看效果：adb shell 是 root 但没有 sqlite3 → force-stop 后 pull `library.db*`，本机 sqlite3 插假数据、`wal_checkpoint(TRUNCATE)`，push 回去删 -wal/-shm、chown/chmod 660；看完按记下的 (bookId, day) 删掉
 
 ### 文字 / 漫画模式（M3）
 - 阅读页入口是 `ReaderHostViewModel` + `ReaderScreen`：开 ZIP、用自己的 OPF 解析拿阅读顺序（`EpubMetaParser.parseSpine`，几十毫秒）、判定模式，

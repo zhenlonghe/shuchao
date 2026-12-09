@@ -2,6 +2,7 @@ package dev.zhenlong.reader
 
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.activity.compose.setContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -13,6 +14,8 @@ import androidx.navigation.compose.rememberNavController
 import dev.zhenlong.reader.reader.ReaderScreen
 import dev.zhenlong.reader.ui.InkTheme
 import dev.zhenlong.reader.ui.SettingsScreen
+import dev.zhenlong.reader.ui.BookStatsScreen
+import dev.zhenlong.reader.ui.StatsScreen
 import dev.zhenlong.reader.ui.ShelfScreen
 
 /** FragmentActivity：Readium 的 EPUB 渲染器是个 Fragment。 */
@@ -46,15 +49,28 @@ class MainActivity : FragmentActivity() {
                             onOpenSettings = { nav.navigate("settings") },
                         )
                     }
-                    composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }) }
+                    composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }, onOpenStats = { nav.navigate("stats") }) }
+                    composable("stats") { StatsScreen(onBack = { nav.popBackStack() }, onOpenBook = { nav.navigate("stats/$it") }) }
+                    composable("stats/{bookId}") { entry ->
+                        BookStatsScreen(checkNotNull(entry.arguments?.getString("bookId")), onBack = { nav.popBackStack() })
+                    }
                     composable("reader/{bookId}") { ReaderScreen(onBack = { nav.popBackStack() }) }
                 }
             }
         }
     }
 
+    private val readingClock by lazy { (application as ReaderApp).readingClock }
+
+    // 阅读计时的打点：任何一次触摸 / 按键都算「还在读」（没在读时是空操作）。在分发入口打，三种阅读模式、WebView 里的点按都覆盖到
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) readingClock.poke()
+        return super.dispatchTouchEvent(event)
+    }
+
     // 在分发入口拦：焦点在 WebView 上，等到 onKeyDown 时音量已经被系统调了
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) readingClock.poke()
         val handler = pageKeyHandler ?: return super.dispatchKeyEvent(event)
         val forward = when (event.keyCode) {
             KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT -> true

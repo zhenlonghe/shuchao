@@ -77,6 +77,14 @@ interface LibraryDao {
         (bookIds + listOfNotNull(seriesId)).chunked(500).forEach { deleteShelfMarks(it) }
     }
 
+    /** 阅读时长：同一本书同一天累加。 */
+    @Query("INSERT INTO ReadingDay (bookId, day, seconds) VALUES (:bookId, :day, :seconds) ON CONFLICT(bookId, day) DO UPDATE SET seconds = seconds + excluded.seconds")
+    suspend fun addReading(bookId: String, day: Long, seconds: Int)
+
+    /** 全部阅读时长记录（一本书一天一行）：设置里的统计页、书架长按菜单、导出文本都从它算。只在停表时变。 */
+    @Query("SELECT * FROM ReadingDay")
+    fun observeReadingDays(): Flow<List<ReadingDay>>
+
     @Query("DELETE FROM Book")
     suspend fun clearBooks()
 
@@ -115,7 +123,7 @@ interface LibraryDao {
     }
 }
 
-@Database(entities = [Book::class, Series::class, Highlight::class, ShelfMark::class], version = 5, exportSchema = false)
+@Database(entities = [Book::class, Series::class, Highlight::class, ShelfMark::class, ReadingDay::class], version = 6, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): LibraryDao
 
@@ -153,8 +161,15 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v6：阅读时长（按书、按天）。 */
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `ReadingDay` (`bookId` TEXT NOT NULL, `day` INTEGER NOT NULL, `seconds` INTEGER NOT NULL, PRIMARY KEY(`bookId`, `day`))")
+            }
+        }
+
         fun open(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "library.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build()
     }
 }

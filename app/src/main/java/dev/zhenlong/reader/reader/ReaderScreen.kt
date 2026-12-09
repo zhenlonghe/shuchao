@@ -63,9 +63,11 @@ import androidx.fragment.app.FragmentContainerView
 import androidx.fragment.app.commitNow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.zhenlong.reader.MainActivity
+import dev.zhenlong.reader.ReaderApp
 import dev.zhenlong.reader.R
 import dev.zhenlong.reader.data.BookKind
 import dev.zhenlong.reader.data.ReaderFont
@@ -176,6 +178,12 @@ fun ReaderScreen(onBack: () -> Unit, host: ReaderHostViewModel = viewModel()) {
     val state by host.state.collectAsStateWithLifecycle()
     val mode by host.mode.collectAsStateWithLifecycle()
     Immersive()
+    // 阅读计时：只在阅读页前台走表，熄屏 / 切后台 / 离开就停（三种模式共用；操作的打点在 MainActivity）
+    val app = LocalContext.current.applicationContext as ReaderApp
+    LifecycleStartEffect(host.bookId) {
+        app.readingClock.start(host.bookId)
+        onStopOrDispose { app.readingClock.stop() }
+    }
 
     Box(Modifier.fillMaxSize().background(Color.White)) {
         when (val s = state) {

@@ -153,7 +153,7 @@ private fun HighlightList(items: List<HighlightEntry>, onPick: (HighlightEntry) 
 
 /** 整屏分页的定高列表：上下滑或点右侧滚动提示条翻屏（SPEC §2.6：列表不滚动）。 */
 @Composable
-private fun PagedList(count: Int, minRowHeight: Dp, initialIndex: Int = 0, row: @Composable (index: Int, height: Dp) -> Unit) {
+internal fun PagedList(count: Int, minRowHeight: Dp, initialIndex: Int = 0, row: @Composable (index: Int, height: Dp) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val listHeight = maxHeight - ListTopGap - ListBottomGap
         val perPage = (listHeight / minRowHeight).toInt().coerceAtLeast(1)

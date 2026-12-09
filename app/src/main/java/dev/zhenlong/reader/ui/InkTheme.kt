@@ -37,6 +37,12 @@ import dev.zhenlong.reader.R
 internal val SecondaryInk = Color(0xFF5A5A5A)
 internal val EdgeGray = Color(0xFF999999)
 
+/**
+ * 阅读统计热力图的 1–4 档（0 档 = 白底 + [EdgeGray] 细边）。全 app 唯一的例外：深浅本身就是信息。
+ * 最浅一档也要比 #CCC 深，彩膜上 #CCC 就是白。
+ */
+internal val HeatLevels = listOf(Color.White, Color(0xFFAAAAAA), Color(0xFF777777), Color(0xFF444444), Color.Black)
+
 private val InkColors = lightColorScheme(
     primary = Color.Black,
     onPrimary = Color.White,

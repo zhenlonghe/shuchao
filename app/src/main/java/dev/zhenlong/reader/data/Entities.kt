@@ -75,3 +75,14 @@ data class ShelfMark(
     val pinnedAt: Long?,              // 非 null = 置顶；越晚置顶的越靠前
     val hidden: Boolean,
 )
+
+/**
+ * 一本书某一天读了多久（秒）。按天存，「今天 / 本周 / 累计」都从这张表现算。计时见 [dev.zhenlong.reader.reader.ReadingClock]：
+ * 只在停表（离开阅读页 / 熄屏 / 切后台）时写一次，翻页不写库。删书不删时长（同划线：书回来 id 不变）。
+ */
+@Entity(primaryKeys = ["bookId", "day"])
+data class ReadingDay(
+    val bookId: String,
+    val day: Long,                    // LocalDate.toEpochDay()，本地日期
+    val seconds: Int,
+)

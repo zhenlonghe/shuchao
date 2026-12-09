@@ -36,6 +36,7 @@ import dev.zhenlong.reader.BuildConfig
 import dev.zhenlong.reader.R
 import dev.zhenlong.reader.ReaderApp
 import dev.zhenlong.reader.data.HighlightExport
+import dev.zhenlong.reader.data.formatDuration
 import dev.zhenlong.reader.scan.ScanState
 import kotlinx.coroutines.launch
 
@@ -46,6 +47,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     val settings = reader.settings
     val scan = reader.scanner.state
     val exportBlocked = reader.highlightExportBlocked
+    val readingStats = reader.readingStats
 
     fun setLibraryRoot(uri: Uri) {
         val resolver = reader.contentResolver
@@ -75,10 +77,11 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
 }
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = viewModel()) {
+fun SettingsScreen(onBack: () -> Unit, onOpenStats: () -> Unit, vm: SettingsViewModel = viewModel()) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val scan by vm.scan.collectAsStateWithLifecycle()
     val exportBlocked by vm.exportBlocked.collectAsStateWithLifecycle()
+    val stats by vm.readingStats.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) vm.setLibraryRoot(uri)
@@ -104,6 +107,11 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = viewModel()) {
             onClick = { pickFolder.launchOrToast(context, s.libraryRootUri?.let(Uri::parse)) },
             action = "重新扫描".takeIf { s.libraryRootUri != null && scan !is ScanState.Running },
             onAction = vm::rescan,
+        )
+        SettingRow(
+            label = "阅读统计",
+            detail = stats?.total?.takeIf { it >= 60 }?.let { "累计 ${formatDuration(it)}" } ?: "还没有记录",
+            onClick = onOpenStats,
         )
         // 版本号放在页面最底下，一行灰色小字：不算一项设置，不占一行设置的位置
         Spacer(Modifier.weight(1f))

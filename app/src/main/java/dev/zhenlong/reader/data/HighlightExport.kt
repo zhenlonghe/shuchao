@@ -13,7 +13,7 @@ import java.time.format.DateTimeFormatter
  * 所有书的划线统一写进书库根目录的一个文本文件（用户 2026-11-03）：[FILE_NAME]，UTF-8 纯文本，电脑上直接打开、复制、检索。
  * 库是唯一的真源：每次划线 / 改色 / 删除之后整份重写，文件里手改的内容会被覆盖、也不会同步回书里。
  *
- * 格式（[format]）：文件头一段说明；然后按「最近划线的书在前」一本一段，书名行以「《》」开头、下面是作者 / 文件名；
+ * 格式（[format]）：文件头一段说明；然后按「最近划线的书在前」一本一段，书名行以「《》」开头、下面是作者 / 文件名 / 阅读时长；
  * 每条划线是「[时间] 【颜色】章名」一行 + 摘录原文，条与条之间空一行，书内按划线时间排。
  */
 object HighlightExport {
@@ -28,7 +28,7 @@ object HighlightExport {
     private val TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
     private const val RULE = "════════════════════════════════"
 
-    fun format(highlights: List<Highlight>, books: Map<String, Book>, zone: ZoneId = ZoneId.systemDefault()): String = buildString {
+    fun format(highlights: List<Highlight>, books: Map<String, Book>, readSeconds: Map<String, Int> = emptyMap(), zone: ZoneId = ZoneId.systemDefault()): String = buildString {
         val byBook = highlights.groupBy { it.bookId }
             .entries.sortedByDescending { (_, list) -> list.maxOf { it.createdAt } }
         appendLine("墨案 · 划线摘录")
@@ -40,6 +40,7 @@ object HighlightExport {
             appendLine("《${book?.title ?: "（已不在书库里的书）"}》")
             book?.author?.takeIf { it.isNotBlank() }?.let { appendLine("作者：$it") }
             appendLine("文件：${book?.fileName ?: bookId}")
+            readSeconds[bookId]?.takeIf { it > 0 }?.let { appendLine("阅读时长：${formatDuration(it)}") }
             appendLine(RULE)
             for (h in list.sortedBy { it.createdAt }) {
                 appendLine()

@@ -26,7 +26,8 @@ class HighlightExportTest {
                 mark("a", t + 1_000, 3, "第二条"),
             ),
             mapOf("a" to book("a", "甲书", "张三"), "b" to book("b", "乙书", null)),
-            zone,
+            readSeconds = mapOf("a" to 3 * 3600 + 20 * 60 + 59),
+            zone = zone,
         )
         val expected = """
 墨案 · 划线摘录
@@ -45,6 +46,7 @@ class HighlightExportTest {
 《甲书》
 作者：张三
 文件：甲书.epub
+阅读时长：3 小时 20 分
 ════════════════════════════════
 
 [2026-11-03 10:00:05] 【黄】 第一章

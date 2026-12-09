@@ -2,11 +2,14 @@ package dev.zhenlong.reader
 
 import android.app.Application
 import android.net.Uri
+import android.os.SystemClock
 import dev.zhenlong.reader.data.AppDatabase
 import dev.zhenlong.reader.data.HighlightExport
 import dev.zhenlong.reader.data.Library
 import dev.zhenlong.reader.data.Prefs
 import dev.zhenlong.reader.data.ReadState
+import dev.zhenlong.reader.data.ReadingStats
+import dev.zhenlong.reader.reader.ReadingClock
 import dev.zhenlong.reader.data.arrangeByRecent
 import dev.zhenlong.reader.data.Settings
 import coil.imageLoader
@@ -38,6 +41,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
 
 private const val FIRST_SCREEN_ITEMS = 12   // 书架一屏 4×3
 
@@ -63,6 +67,15 @@ class ReaderApp : Application() {
     lateinit var reads: StateFlow<Map<String, ReadState>?>
         private set
 
+    /** 阅读时长汇总（设置里的统计页、书架长按菜单、导出文本）。和 [reads] 一样等书库加载完才开始查；只在停表时变。 */
+    lateinit var readingStats: StateFlow<ReadingStats?>
+        private set
+
+    val readingClock = ReadingClock(SystemClock::elapsedRealtime, persist = { bookId, seconds ->
+        val day = LocalDate.now().toEpochDay()   // 跨零点的一段记在停表那天
+        appScope.launch(Dispatchers.IO) { db.dao().addReading(bookId, day, seconds) }
+    })
+
     override fun onCreate() {
         super.onCreate()
         // 进程一起来就开库、读偏好，和 Activity / Compose 初始化并行（冷启动 < 1s，SPEC §9）
@@ -83,6 +96,13 @@ class ReaderApp : Application() {
                 val paths = library.value?.let { firstScreenCovers(it, reads) } ?: return@onEach
                 if (paths != preloadedFirstScreen) preloadCovers(paths).also { preloadedFirstScreen = paths }
             }
+            .flowOn(Dispatchers.Default)
+            .stateIn(appScope, SharingStarted.Eagerly, null)
+        readingStats = flow {
+            library.first { it != null }
+            emitAll(db.dao().observeReadingDays())
+        }
+            .map { ReadingStats(it) }
             .flowOn(Dispatchers.Default)
             .stateIn(appScope, SharingStarted.Eagerly, null)
         settings = prefs.settings.flowOn(Dispatchers.IO).stateIn(appScope, SharingStarted.Eagerly, null)
@@ -115,13 +135,15 @@ class ReaderApp : Application() {
             val roots = settings.filterNotNull().map { it.libraryRootUri }.distinctUntilChanged()
             // 扫描中不导：换回含旧划线的书库时，Book 记录要等扫描完才回来，早导会把这些书写成「已不在书库里」。扫完再导一次
             val scanning = scanner.state.map { it is ScanState.Running }.distinctUntilChanged()
-            combine(db.dao().observeAllHighlights(), roots, exportRequests, scanning) { highlights, root, _, busy -> Triple(highlights, root, busy) }
+            // 每本书段头写一行阅读时长：时长只在停表时变，导出也就只在读完一段之后多比对一次（内容没变不写）
+            val perBook = readingStats.map { it?.perBook.orEmpty() }.distinctUntilChanged()
+            combine(db.dao().observeAllHighlights(), roots, exportRequests, scanning, perBook) { highlights, root, _, busy, times -> ExportInput(highlights, root, busy, times) }
                 .debounce(EXPORT_DEBOUNCE_MS)
-                .collectLatest { (highlights, root, busy) ->
+                .collectLatest { (highlights, root, busy, times) ->
                     if (root == null || busy) return@collectLatest
                     val ids = highlights.map { it.bookId }.distinct()
                     val books = ids.chunked(500).flatMap { db.dao().booksByIds(it) }.associateBy { it.id }
-                    val text = HighlightExport.format(highlights, books)
+                    val text = HighlightExport.format(highlights, books, times)
                     // 一条划线都没有、文件也不存在时不新建空文件
                     highlightExportBlocked.value = !HighlightExport.write(this@ReaderApp, Uri.parse(root), text, createIfMissing = highlights.isNotEmpty())
                 }
@@ -150,6 +172,8 @@ class ReaderApp : Application() {
         appScope.launch { scanner.scan(root) }
     }
 }
+
+private data class ExportInput(val highlights: List<dev.zhenlong.reader.data.Highlight>, val root: String?, val busy: Boolean, val times: Map<String, Int>)
 
 private const val EXPORT_STARTUP_DELAY_MS = 3_000L
 private const val EXPORT_DEBOUNCE_MS = 1_500L

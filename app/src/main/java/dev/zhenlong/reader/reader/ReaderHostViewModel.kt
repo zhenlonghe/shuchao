@@ -50,7 +50,7 @@ sealed interface HostState {
 class ReaderHostViewModel(app: Application, savedState: SavedStateHandle) : AndroidViewModel(app) {
     private val reader = app as ReaderApp
     private val dao = reader.db.dao()
-    private val bookId: String = checkNotNull(savedState["bookId"])
+    val bookId: String = checkNotNull(savedState["bookId"])
     private val createdAt = SystemClock.uptimeMillis()
 
     private val _state = MutableStateFlow<HostState>(HostState.Loading)
