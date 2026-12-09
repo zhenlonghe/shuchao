@@ -26,6 +26,9 @@ import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -512,11 +515,8 @@ internal fun Bars(
                         )
                     }
                 }
-                if (mode == BookKind.MANGA) Text(pageInfo?.toString().orEmpty(), Modifier.padding(end = 8.dp), fontSize = InkType.Caption)
-                // 当前模式加下划线。文字 = 原生排版（快）；原版 = Readium / WebView，还原出版商的版式（慢）；漫画 = 整页图
-                ModeButton("文字", mode == BookKind.TEXT) { onMode(BookKind.TEXT) }
-                ModeButton("原版", mode == BookKind.WEB) { onMode(BookKind.WEB) }
-                ModeButton("漫画", mode == BookKind.MANGA) { onMode(BookKind.MANGA) }
+                // 页数的右缘落在 ScreenMargin 上（行本身让出了 BarIconInset）
+                if (mode == BookKind.MANGA) Text(pageInfo?.toString().orEmpty(), Modifier.padding(end = BarIconInset), fontSize = InkType.Caption)
             }
             Rule()
         }
@@ -525,7 +525,7 @@ internal fun Bars(
             Rule()
             when (panel) {
                 Panel.TYPE -> TypePanel(mode, style, fonts, onStyle, onPickFontsFolder)
-                Panel.LAYOUT -> LayoutPanel(mode, style, onStyle)
+                Panel.LAYOUT -> LayoutPanel(mode, style, onStyle, onMode)
                 null -> {}
             }
             if (panel != null) Rule()
@@ -546,15 +546,19 @@ internal fun Bars(
 }
 
 @Composable
-private fun ModeButton(label: String, selected: Boolean, onClick: () -> Unit) {
-    Box(Modifier.fillMaxHeight().clickable(onClick = onClick).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+private fun RowScope.ModeButton(label: String, selected: Boolean, onClick: () -> Unit) {
+    // 三格均分滑块那一截的宽度，字居中；选中的加下划线
+    Box(
+        Modifier.weight(1f).fillMaxHeight().selectable(selected, role = Role.RadioButton, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
         Text(label, fontSize = InkType.Control, textDecoration = if (selected) TextDecoration.Underline else null)
     }
 }
 
 /**
  * 只有图标（用户 2026-11-03：三个按钮认得出，不用再写字；[label] 只给无障碍读）。
- * 打开着的面板，图标下面画一道短横线（和顶栏模式切换的下划线一个说法）。
+ * 打开着的面板，图标下面画一道短横线（和版式面板里模式切换的下划线一个说法）。
  */
 @Composable
 private fun BottomButton(icon: Int, label: String, selected: Boolean, onClick: () -> Unit) {
@@ -593,9 +597,12 @@ private fun TypePanel(mode: BookKind, style: ReaderStyle, fonts: List<UserFont>,
     }
 }
 
-/** 版式面板：行距 · 左右 · 上下。两端是示意图标：紧 / 松的行、窄 / 宽的页边。漫画没有字，不出现行距。 */
+/**
+ * 版式面板：行距 · 左右 · 上下 · 模式。两端是示意图标：紧 / 松的行、窄 / 宽的页边。漫画没有字，不出现行距。
+ * 模式切换几乎不用（用户 2026-12-09：从顶栏右侧收进这里），放在最后一行。
+ */
 @Composable
-private fun LayoutPanel(mode: BookKind, style: ReaderStyle, onStyle: (ReaderStyle) -> Unit) {
+private fun LayoutPanel(mode: BookKind, style: ReaderStyle, onStyle: (ReaderStyle) -> Unit, onMode: (BookKind) -> Unit) {
     if (mode != BookKind.MANGA) {
         StepSlider(
             "行距", ReaderStyle.LINE_STEPS, style.lineHeightStep,
@@ -613,6 +620,21 @@ private fun LayoutPanel(mode: BookKind, style: ReaderStyle, onStyle: (ReaderStyl
         less = { SliderIcon(R.drawable.ic_margin_v_narrow) },
         more = { SliderIcon(R.drawable.ic_margin_v_wide) },
     ) { onStyle(style.copy(verticalMarginStep = it)) }
+    ModeRow(mode, onMode)
+}
+
+/** 当前模式加下划线。文字 = 原生排版（快）；原版 = Readium / WebView，还原出版商的版式（慢）；漫画 = 整页图。 */
+@Composable
+private fun ModeRow(mode: BookKind, onMode: (BookKind) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().height(PanelRowHeight).padding(start = ScreenMargin, end = ScreenMargin),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PanelLabel("模式")
+        ModeButton("文字", mode == BookKind.TEXT) { onMode(BookKind.TEXT) }
+        ModeButton("原版", mode == BookKind.WEB) { onMode(BookKind.WEB) }
+        ModeButton("漫画", mode == BookKind.MANGA) { onMode(BookKind.MANGA) }
+    }
 }
 
 @Composable

@@ -125,7 +125,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
   「原版」模式不做：Readium 3.3.0 的 `EpubPreferences.fontWeight` 是空实现（`UserProperties` 不输出 `--USER__fontWeight`，自带 ReadiumCSS 也没规则），
   要做只能靠覆盖 assets 里的 ReadiumCSS-after.css + 每章注入 JS，会多刷一次屏，不值；原版模式的工具条不显示「粗细」
 - 已知取舍：API 34 没有字间两端对齐，中文行尾会有不足一字的参差；表格压成一行一行的文字；竖排、内嵌字体、复杂 CSS 不还原——这类书切「原版」
-- **三种模式**（工具条顶栏「文字 原版 漫画」，`BookKind.WEB` 只出现在 `kindOverride`）：文字 = 原生；原版 = Readium（慢，还原出版商版式）；漫画 = 直读。
+- **三种模式**（版式面板最后一行「模式：文字 原版 漫画」——用户 2026-12-09 从工具条顶栏右侧收进来，几乎不用；`BookKind.WEB` 只出现在 `kindOverride`）：文字 = 原生；原版 = Readium（慢，还原出版商版式）；漫画 = 直读。
   切换时从同一章、同一进度接着读
 
 ### 划线 / 电量 / 作者（用户 2026-11-02，SPEC 原列「批注、高亮」为一期不做）
@@ -170,7 +170,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
 - 判定在**开书时**做（规则同 SPEC §6：固定版式，或抽样 12 个章节 ≥ 90% 是「一页一图」），结果写回 `Book.kind`；
   不在扫描时做——书架用不到 kind，而给 500 本 70MB 的书补判定要全部重扫。`MangaDetector` 是纯函数，有单测
 - 量开书时间要看**录屏的帧时间戳**（`scratchpad` 里的 opentime 做法：screenrecord + `mpdecimate,showinfo`），不要只信 Readium 的回调——回调比真正上屏早很多
-- 工具条顶栏右侧「文字 漫画」切换，当前模式加下划线；手动切换写 `Book.kindOverride`，按书记住
+- 模式切换在版式面板最后一行（原在工具条顶栏右侧），当前模式加下划线；手动切换写 `Book.kindOverride`，按书记住
 - 两套偏好：DataStore 里漫画的键带 `manga.` 前缀（`Settings.styleFor(kind)`）。漫画默认四边零留白；漫画模式**不显示页脚**（页数在工具条顶栏看；时间 / 电量看呼出工具条时露出的系统状态栏），
   底栏只有「目录 / 版式」，版式里没有行距
 - 左右边距档位从 0 起（0 给漫画铺满用）。旧键 `marginStep` 是从 0.25 起的，读旧值时 +1，新键叫 `hMarginStep`
@@ -197,7 +197,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
   改书库目录时只释放旧书库的授权，不能动字体文件夹的授权
 - **底栏归组**（用户 2026-11-01）：左「目录」，右「字体」「版式」（`ic_toc` / `ic_type` / `ic_layout`，自绘 24dp 1.5 描边）；
   11-03 起**只有图标、不写字**，打开着的面板在图标下画一道 16dp 短横线。
-  字体面板 = 字体方块 · 字号 · 粗细，**一层调完**（用户 2026-12-06 取消了二级字体列表）；版式面板 = 行距 · 左右 · 上下。`Panel` 只剩 `TYPE / LAYOUT`。
+  字体面板 = 字体方块 · 字号 · 粗细，**一层调完**（用户 2026-12-06 取消了二级字体列表）；版式面板 = 行距 · 左右 · 上下 · 模式。`Panel` 只剩 `TYPE / LAYOUT`。
   **字体方块**（`FontGrid`，11-03 参考微信读书）：三列（48dp 高、8dp 间距、圆角 8dp、#999 细边，选中 2dp 黑边），每块**用该字体本身**写出字体名；
   选项只有「系统字体」+ 字体文件夹里的字体 + 末块「选择 / 更换字体文件夹…」（12-06 去掉了默认 / 衬线 / 无衬线；`ReaderFont` 只剩 `SYSTEM / CUSTOM`，旧值读出来是 SYSTEM）。
   名字读字体文件 name 表的家族名（`readFontFamilyName`：ID 16 > 1 > 4，中文 > 英文；如 FZPingXYSK.TTF →「方正屏显雅宋_GBK」），
