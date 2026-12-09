@@ -43,15 +43,16 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -98,10 +99,13 @@ private val MinRowGap = 8.dp          // 行间（以及网格上下）留白的
 private val TitleLine = 19.sp         // 行高用 sp：跟随系统字号，说明文字不会被固定 dp 裁掉
 private val ProgressBarHeight = 2.dp
 private val CoverToProgress = 5.dp    // 进度条贴着封面下沿，像书脚的一道线；不写百分数（进书就能看到）
-private val BadgeSize = 26.dp         // 封面宽约 112dp，角标占不到 1/4；再小就像个污点
-private val BadgeInset = 8.dp
+private val BadgeSize = 23.dp         // 封面宽约 112dp，角标约 1/5（2026-12-09 从 26 收一档：第一行一排置顶时白圈太密）；20dp 像个污点
+private val BadgeInset = 6.dp         // 往封面圆角里靠一点，角标和封面角是一组
 private val CaptionGray = SecondaryInk   // 说明文字压淡一档：封面是主角，黑字会和封面抢眼
 // 封面描边与进度条底轨用 EdgeGray（对照微信读书：封面是浅灰细边，不是黑框）
+// 封面小圆角（用户 2026-12-09）：呼应墨案屏幕窗口的圆角，按封面 / 屏幕的尺寸比缩小。再大就像 App 图标、不像一本书
+private val CoverCorner = 4.dp
+private val CoverShape = RoundedCornerShape(CoverCorner)
 
 /**
  * 顶层书架一格封面的像素尺寸（竖屏、三行都放得下时宽度顶满的情形）。
@@ -269,14 +273,19 @@ private fun SearchBar(initial: String, onQuery: (String) -> Unit, onClose: () ->
 private val ShelfBarHeight = TopBarHeight
 private val PillHeight = 40.dp
 private val PillIconWidth = 48.dp
-private val BarBelowPill = (ShelfBarHeight - PillHeight) / 2
+// 胶囊在 56dp 顶栏里偏下（用户 2026-12-09）：居中时框顶离状态栏只有 8dp，像挂在状态栏上；下移后和状态栏、封面都隔开
+private val PillTopInset = 13.dp
+private val BarBelowPill = ShelfBarHeight - PillTopInset - PillHeight
 // 胶囊只描一道 #999 细边、不铺灰底：彩膜屏上浅灰底几乎就是白（见 EdgeGray），细边才看得出「这里是个框」
 private val PillShape = RoundedCornerShape(50)
 
 /** 胶囊外框：左右缘对齐封面外缘（ScreenMargin）。 */
 @Composable
 private fun PillRow(content: @Composable RowScope.() -> Unit) {
-    Box(Modifier.fillMaxWidth().height(ShelfBarHeight).padding(horizontal = ScreenMargin), contentAlignment = Alignment.Center) {
+    Box(
+        Modifier.fillMaxWidth().height(ShelfBarHeight).padding(start = ScreenMargin, end = ScreenMargin, top = PillTopInset),
+        contentAlignment = Alignment.TopCenter,
+    ) {
         Row(
             Modifier.fillMaxWidth().height(PillHeight).clip(PillShape).border(OnePx, EdgeGray, PillShape),
             verticalAlignment = Alignment.CenterVertically,
@@ -434,7 +443,7 @@ private fun Cell(item: ShelfItem, pinned: Boolean, progressOf: ((ShelfItem) -> F
                 Cover(path, Modifier.fillMaxSize())
             } else {
                 // 占位封面：白底黑字书名，像一张只有字的素封面
-                Box(Modifier.fillMaxSize().border(OnePx, EdgeGray)) {
+                Box(Modifier.fillMaxSize().border(OnePx, EdgeGray, CoverShape)) {
                     Text(
                         item.title,
                         Modifier.padding(10.dp),
@@ -468,7 +477,7 @@ private fun Cell(item: ShelfItem, pinned: Boolean, progressOf: ((ShelfItem) -> F
 
 /**
  * 封面下的极简进度：贴着封面下沿、和封面同宽的一道线，不写数字（用户 2026-11-03）。
- * 读过的部分是 2dp 黑色实线，没读的部分是一道浅灰（[EdgeGray]）细虚线（用户 2026-11-03：不要「方框」似的整条灰底轨）。
+ * 读过的部分是 2dp 圆头黑线，没读的部分是一串浅灰（[EdgeGray]）圆点（用户 2026-11-03：不要「方框」似的整条灰底轨；12-09 虚线改圆点）。
  * 没读的部分要画出来：只有黑段时 1% 只是封面下一个黑点，看着像污渍（用户 2026-10-29）。读过一点的黑段至少 [MinProgressFill]。
  * [progress] 为 null（没读过）时什么都不画，但仍占位，封面上下对齐不变。
  */
@@ -478,21 +487,26 @@ private fun ProgressCaption(progress: Float?) {
         if (progress == null) return@Canvas
         val read = size.width * (if (progress > 0f) progress.coerceIn(MinProgressFill, 1f) else 0f)
         val y = size.height / 2
-        if (read > 0f) drawLine(Color.Black, Offset(0f, y), Offset(read, y), strokeWidth = size.height)
-        if (read < size.width) {
-            val dash = ProgressDash.toPx()
-            // 虚线从右端往回排：右端总是落在整段上，各格的线尾对齐；左端紧挨黑段处空一个间隔
-            drawLine(
-                EdgeGray, Offset(size.width, y), Offset(read + dash, y),
-                strokeWidth = ProgressDashWidth.toPx(),
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, dash)),
-            )
+        val cap = size.height / 2
+        // 已读：圆头实线（和封面圆角同一种语气）；圆头不出头，两端收在 [0, read] 里
+        if (read > 0f) drawLine(
+            Color.Black, Offset(cap, y), Offset((read - cap).coerceAtLeast(cap), y),
+            strokeWidth = size.height, cap = StrokeCap.Round,
+        )
+        // 未读：一串灰圆点（用户 2026-12-09，取代方头虚线：12 道虚线一排排像尺子）。从右端往回排，各格的点尾对齐；紧挨黑段处空一格
+        val dot = ProgressDotSize.toPx() / 2
+        val pitch = ProgressDotPitch.toPx()
+        val from = if (read > 0f) read + pitch - dot * 2 else 0f
+        var x = size.width - dot
+        while (x - dot >= from) {
+            drawCircle(EdgeGray, dot, Offset(x, y))
+            x -= pitch
         }
     }
 }
 
-private val ProgressDash = 3.dp
-private val ProgressDashWidth = 1.5.dp
+private val ProgressDotSize = 2.dp     // 和黑线同粗：1.5dp 的 #999 点在彩膜上发虚
+private val ProgressDotPitch = 6.dp
 private const val MinProgressFill = 0.03f
 
 /**
@@ -501,7 +515,7 @@ private const val MinProgressFill = 0.03f
 @Composable
 private fun PinBadge(modifier: Modifier) {
     Canvas(modifier.size(BadgeSize).background(Color.White, CircleShape).border(OnePx, Color.Black, CircleShape)) {
-        val u = size.minDimension / 26f   // 按 26dp 的格子画
+        val u = size.minDimension / 26f   // 图形按 26dp 的格子设计，随 [BadgeSize] 等比缩放
         rotate(45f) {
             val cx = center.x
             val top = center.y - 7.5f * u
@@ -547,14 +561,16 @@ private fun Cover(path: String, modifier: Modifier) {
     Image(
         painter = painter,
         contentDescription = null,
-        modifier = modifier.drawWithContent {
+        modifier = modifier.clip(CoverShape).drawWithContent {
             drawContent()
             if (painter.intrinsicSize.isSpecified) {
                 val stroke = 1f
-                drawRect(
+                val r = CoverCorner.toPx() - stroke / 2
+                drawRoundRect(
                     color = EdgeGray,
                     topLeft = Offset(stroke / 2, stroke / 2),
                     size = Size(size.width - stroke, size.height - stroke),
+                    cornerRadius = CornerRadius(r, r),
                     style = Stroke(stroke),
                 )
             }

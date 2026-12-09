@@ -98,5 +98,5 @@ internal fun PageScrollbar(page: Int, pageCount: Int, modifier: Modifier, onTurn
     }
 }
 
-private val ScrollThumbWidth = 3.dp
+private val ScrollThumbWidth = 2.dp   // 2026-12-09 从 3dp 减重：3dp 黑条是书架上最重的一笔，比封面还抢眼
 private val ScrollThumbMin = 24.dp
