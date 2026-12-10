@@ -99,6 +99,7 @@ private val MinRowGap = 8.dp          // 行间（以及网格上下）留白的
 private val TitleLine = 19.sp         // 行高用 sp：跟随系统字号，说明文字不会被固定 dp 裁掉
 private val ProgressBarHeight = 2.dp
 private val CoverToProgress = 5.dp    // 进度条贴着封面下沿，像书脚的一道线；不写百分数（进书就能看到）
+private val ProgressToTitle = 6.dp    // 顶层：进度线下面再写书名（用户 2026-12-10）。没读过时线不画但占位，书名仍对齐
 private val BadgeSize = 23.dp         // 封面宽约 112dp，角标约 1/5（2026-12-09 从 26 收一档：第一行一排置顶时白圈太密）；20dp 像个污点
 private val BadgeInset = 6.dp         // 往封面圆角里靠一点，角标和封面角是一组
 private val CaptionGray = SecondaryInk   // 说明文字压淡一档：封面是主角，黑字会和封面抢眼
@@ -334,7 +335,7 @@ private fun CenterText(text: String, onClick: (() -> Unit)? = null) {
 
 /**
  * 整屏分页网格（4 列 × 3 行）：不滚动，上下滑翻屏，瞬切（SPEC §2.6）。右边距里一道滚动提示条（[PageScrollbar]）说明在第几屏，点它的上 / 下半也能翻。
- * [progressOf] 非 null 时封面下画进度条，否则写书名。
+ * 封面下写书名；[progressOf] 非 null（顶层）时书名上方再画一道进度线。
  */
 @Composable
 private fun PagedGrid(
@@ -348,9 +349,10 @@ private fun PagedGrid(
     onLongClick: (ShelfItem) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        // 封面下的说明：顶层只有一道进度条，套内 / 搜索是一行书名。封面尺寸由宽度定（三种视图一样大），说明省下的高度归入留白
-        val captionHeight = if (progressOf != null) CoverToProgress + ProgressBarHeight
-            else with(LocalDensity.current) { CoverToCaption + TitleLine.toDp() }
+        // 封面下的说明：顶层是进度线 + 一行书名，套内 / 搜索只有书名。封面尺寸由宽度定（三种视图一样大），说明省下的高度归入留白
+        val titleHeight = with(LocalDensity.current) { TitleLine.toDp() }
+        val captionHeight = if (progressOf != null) CoverToProgress + ProgressBarHeight + ProgressToTitle + titleHeight
+            else CoverToCaption + titleHeight
         val widthBound = (maxWidth - ScreenMargin * 2 - ColumnGap * (COLUMNS - 1)) / COLUMNS
         val heightBudget = maxHeight
         fun coverWidthFor(rows: Int) =
@@ -420,7 +422,7 @@ private fun PagedGrid(
  */
 @Composable
 private fun Cell(item: ShelfItem, pinned: Boolean, progressOf: ((ShelfItem) -> Float?)?, coverWidth: Dp, coverHeight: Dp, onLongClick: () -> Unit, onClick: () -> Unit) {
-    // 顶层只画封面和进度线：给读屏补上书名、册数和进度（子元素的文字不再单独读）
+    // 给读屏合成一句：书名、册数和进度（子元素的文字不再单独读）
     val progress = progressOf?.invoke(item)
     val description = buildString {
         if (pinned) append("置顶，")
@@ -458,13 +460,12 @@ private fun Cell(item: ShelfItem, pinned: Boolean, progressOf: ((ShelfItem) -> F
             if (pinned) PinBadge(Modifier.align(Alignment.TopStart).padding(BadgeInset))
             if (item is ShelfItem.Set) CountBadge(item.count, Modifier.align(Alignment.TopEnd).padding(BadgeInset))
         }
-        if (progressOf != null) {
-            ProgressCaption(progress)
-        } else {
+        if (progressOf != null) ProgressCaption(progress)
+        run {
             // 中间省略：同一套的书名前缀相同、区别在末尾（「… - 卷01」），尾部省略会让一整屏看起来一模一样
             Text(
                 item.title,
-                Modifier.padding(top = CoverToCaption),
+                Modifier.padding(top = if (progressOf != null) ProgressToTitle else CoverToCaption),
                 color = CaptionGray,
                 fontSize = InkType.Caption,
                 lineHeight = TitleLine,
