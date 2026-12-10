@@ -12,6 +12,7 @@ import dev.zhenlong.reader.data.ReadingStats
 import dev.zhenlong.reader.reader.ReadingClock
 import dev.zhenlong.reader.data.arrangeByRecent
 import dev.zhenlong.reader.data.Settings
+import dev.zhenlong.reader.dict.Dictionaries
 import coil.imageLoader
 import dev.zhenlong.reader.scan.LibraryScanner
 import dev.zhenlong.reader.scan.ScanState
@@ -49,6 +50,8 @@ class ReaderApp : Application() {
     val db by lazy { AppDatabase.open(this) }
     val prefs by lazy { Prefs(this) }
     val scanner by lazy { LibraryScanner(this, db.dao()) }
+    /** 内置词典：第一次查词时才解压、映射（划线的「查词」）。 */
+    val dictionary by lazy { Dictionaries(this) }
 
     // 扫描跟随进程而不是某个页面；不是 Service，进程没了就停（SPEC §2.4）
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

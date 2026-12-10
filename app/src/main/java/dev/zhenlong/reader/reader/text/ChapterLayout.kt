@@ -312,15 +312,42 @@ class ChapterLayout(val chapter: Int, val content: ChapterText, paint: TextPaint
     }
 
     /**
-     * 字符位置 [offset] 在第 [line] 行画出来的 x：排版位置 + 前面每个字多出来的齐尾间距（见 [draw]）。
+     * 字符位置 [offset] 在第 [line] 行画出来的 x：排版位置 + 前面每个字多出来的齐尾间距（见 [draw]）+ 前面每个空格被拉宽的量（[spaceStretch]）。
      * [offset] 正好是这一行末尾（行尾没有空白、被硬折下去的一行）时，getPrimaryHorizontal 会给出下一行行首，要用行宽。
      */
     private fun drawnX(line: Int, offset: Int, perGlyph: Float): Float {
         val start = layout.getLineStart(line)
-        val x = if (offset < layout.getLineEnd(line) || line == layout.lineCount - 1) layout.getPrimaryHorizontal(offset)
-        else if (layout.getParagraphAlignment(line) == Layout.Alignment.ALIGN_NORMAL) layout.getLineMax(line)   // 含首行缩进
+        val upTo = offset.coerceAtMost(layout.getLineVisibleEnd(line)).coerceAtLeast(start)
+        val x = if (offset < layout.getLineEnd(line) || line == layout.lineCount - 1) layout.getPrimaryHorizontal(offset) + spacesBefore(line, upTo) * spaceStretch(line)
+        else if (layout.getParagraphAlignment(line) == Layout.Alignment.ALIGN_NORMAL) layout.getLineMax(line)   // 含首行缩进；拉过空格的行就是版心宽
         else layout.getLineRight(line)
-        return x + Character.codePointCount(content.text, start, offset.coerceAtMost(layout.getLineVisibleEnd(line)).coerceAtLeast(start)) * perGlyph
+        return x + Character.codePointCount(content.text, start, upTo) * perGlyph
+    }
+
+    /**
+     * 两端对齐的西文行里每个空格被拉宽了多少（px）。StaticLayout 画的时候按 INTER_WORD 拉空格，
+     * 但 API 34 的 getPrimaryHorizontal / getOffsetForHorizontal 不算这一截（真机量过：前面有两个空格的词，划线底色偏左 ≈ 9px；
+     * 空格拉得很宽的行，长按落到空格上、选不中词）。getLineMax 倒是算了（= 版心宽），所以自然行宽要用 getPrimaryHorizontal(行尾) 量。
+     * 照 TextLine.justify 的算法补：要齐尾的行（不是段末、不是全文末）把 版心宽 − 自然行宽 均分到行内的 U+0020 上。
+     * 哪天系统把 getPrimaryHorizontal 修好了，自然行宽 = 版心宽，这里自动变成 0。和 [justifySlack]（没有空格的中文行）互斥。
+     */
+    private fun spaceStretch(line: Int): Float {
+        val text = content.text
+        val end = layout.getLineEnd(line)
+        if (end >= text.length || text[end - 1] == '\n' || hasRtl(line)) return 0f
+        val visibleEnd = layout.getLineVisibleEnd(line)
+        if (visibleEnd >= end) return 0f   // 行尾没有空格（长词硬折）：量不到自然行宽，也拉不了几个空格
+        val spaces = spacesBefore(line, visibleEnd)
+        if (spaces == 0) return 0f
+        val slack = layout.width - layout.getPrimaryHorizontal(visibleEnd)
+        return if (slack > 0f) slack / spaces else 0f
+    }
+
+    private fun spacesBefore(line: Int, offset: Int): Int {
+        val text = content.text
+        var n = 0
+        for (i in layout.getLineStart(line) until offset) if (text[i] == ' ') n++
+        return n
     }
 
     /**
@@ -370,7 +397,17 @@ class ChapterLayout(val chapter: Int, val content: ChapterText, paint: TextPaint
         }
         // 齐尾的行画出来比排出来宽，把点按位置按比例缩回排版坐标
         val slack = justifySlack(line)
-        val xx = if (slack > 0f) x * layout.getLineMax(line) / (layout.getLineMax(line) + slack) else x
+        var xx = if (slack > 0f) x * layout.getLineMax(line) / (layout.getLineMax(line) + slack) else x
+        // 拉宽了空格的西文行：减掉点按位置前面那些空格多出来的宽度（要减多少取决于落在哪个字上，迭代两三次就稳定）
+        val stretch = spaceStretch(line)
+        if (stretch > 0f) {
+            var offset = layout.getOffsetForHorizontal(line, x)
+            repeat(3) {
+                xx = x - spacesBefore(line, offset) * stretch
+                offset = layout.getOffsetForHorizontal(line, xx)
+            }
+            xx = x - spacesBefore(line, offset) * stretch
+        }
         if (!clamp && (xx < layout.getLineLeft(line) || xx > layout.getLineRight(line))) return null
         return line to layout.getOffsetForHorizontal(line, xx)
     }

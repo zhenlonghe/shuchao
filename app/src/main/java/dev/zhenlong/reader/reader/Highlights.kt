@@ -2,6 +2,7 @@ package dev.zhenlong.reader.reader
 
 import android.icu.text.BreakIterator
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,8 +21,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.zhenlong.reader.R
 import dev.zhenlong.reader.data.Highlight
 import dev.zhenlong.reader.reader.text.Caret
 import dev.zhenlong.reader.reader.text.ChapterLayout
@@ -91,10 +94,11 @@ internal val HighlightBarHeight = BarHeight
 
 /**
  * 松手后弹出的颜色条：四个色点；长按的是已有划线时，当前颜色的点加粗圈、末尾多一个「删除」。
+ * 选中的是汉字 / 一个英文单词时多一个查词图标（用户 2026-12-10；`ic_dict`，第一版写的是「查词」二字）。
  * 白底 1px 黑框，不画阴影（墨水屏上阴影是一片脏灰）。
  */
 @Composable
-internal fun HighlightBar(current: Int?, modifier: Modifier, onColor: (Int) -> Unit, onDelete: (() -> Unit)?) {
+internal fun HighlightBar(current: Int?, modifier: Modifier, onColor: (Int) -> Unit, onLookup: (() -> Unit)?, onDelete: (() -> Unit)?) {
     Row(
         modifier.height(BarHeight).background(Color.White).border(OnePx, Color.Black).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -109,12 +113,28 @@ internal fun HighlightBar(current: Int?, modifier: Modifier, onColor: (Int) -> U
                 }
             }
         }
-        if (onDelete != null) {
-            Box(Modifier.padding(horizontal = 4.dp).width(OnePx).height(24.dp).background(Color.Black))
-            Box(Modifier.fillMaxHeight().clickable(onClick = onDelete).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-                Text("删除", fontSize = InkType.Control)
+        if (onLookup != null) {
+            BarDivider()
+            Box(Modifier.size(48.dp).clickable(onClick = onLookup), contentAlignment = Alignment.Center) {
+                Image(painterResource(R.drawable.ic_dict), "查词", Modifier.size(24.dp))
             }
         }
+        if (onDelete != null) BarText("删除", onDelete)
+    }
+}
+
+/** 色点和后面按钮之间的竖线。 */
+@Composable
+private fun BarDivider() {
+    Box(Modifier.padding(horizontal = 4.dp).width(OnePx).height(24.dp).background(Color.Black))
+}
+
+/** 色点后面的文字按钮，前面一道竖线隔开。 */
+@Composable
+private fun BarText(label: String, onClick: () -> Unit) {
+    BarDivider()
+    Box(Modifier.fillMaxHeight().clickable(onClick = onClick).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+        Text(label, fontSize = InkType.Control)
     }
 }
 

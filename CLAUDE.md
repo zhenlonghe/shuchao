@@ -124,6 +124,9 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
   `Typeface.create(weight)` 只能给假粗体、不能分档）；描边不改字距，所以画的时候才设、**不重排**、不进 `TextParams`。
   「原版」模式不做：Readium 3.3.0 的 `EpubPreferences.fontWeight` 是空实现（`UserProperties` 不输出 `--USER__fontWeight`，自带 ReadiumCSS 也没规则），
   要做只能靠覆盖 assets 里的 ReadiumCSS-after.css + 每章注入 JS，会多刷一次屏，不值；原版模式的工具条不显示「粗细」
+- **西文两端对齐的坐标**（2026-12-10）：API 34 的 `getPrimaryHorizontal` / `getOffsetForHorizontal` 不算 INTER_WORD 拉宽的空格
+  （`getLineMax` 却算了），划线底色、把手往左偏（前面两个空格就偏 ≈ 9px），空格拉得宽的行长按会落在空格上、选不中词。
+  `ChapterLayout.spaceStretch` 按 TextLine.justify 的算法补：（版心宽 − getPrimaryHorizontal(行尾)）÷ 行内 U+0020 数，画的时候加、点按时减（迭代求解）
 - 已知取舍：API 34 没有字间两端对齐，中文行尾会有不足一字的参差；表格压成一行一行的文字；竖排、内嵌字体、复杂 CSS 不还原——这类书切「原版」
 - **三种模式**（版式面板最后一行「模式：文字 原版 漫画」——用户 2026-12-09 从工具条顶栏右侧收进来，几乎不用；`BookKind.WEB` 只出现在 `kindOverride`）：文字 = 原生；原版 = Readium（慢，还原出版商版式）；漫画 = 直读。
   切换时从同一章、同一进度接着读
@@ -144,6 +147,21 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
 - 点了颜色 / 删除时先按改好的样子画（`pendingEdit`），等库里回来再换真数据：否则墨水屏多刷一次没划线的页
 - 页眉页脚（用户 2026-12-06，取代 11-26 的小图标版）：左上章名、左下时间、右下全书「页/总页」，**无图标、无电量、无百分比**；离屏幕上下缘各留 10dp（`ChromeEdgeInset`，原来贴边）。电量靠呼出工具条时**露出系统状态栏**（`Bars` 里的 `ShowStatusBar`，收起再藏；顶栏用 `stableSystemBarsPadding()` 让开，不跟着 inset 跳）。时间跟 TIME_TICK 每分钟刷新
 - **作者**平时不显示，只在呼出工具条时写在书名右边（灰字）
+
+### 查词（用户 2026-12-10，一期：汉字 + 英文单词，内置词典）
+- 入口：划线颜色条色点后面的词典图标（`ic_dict`，书 + 放大镜；第一版写「查词」二字，用户要图标）。只在原生「文字」模式，
+  选区是 1–8 个汉字（逐字查）或一个英文单词时才出现（`Lookup.canLookUp`）。
+  点了先在 IO 线程查好再弹面板（`DictionaryPanel`）：白底整宽、占屏高 42%，选区在上半屏就放底部、否则放顶上；把手和颜色条收起。
+- **查到了 = 划一道黄线**（用户 2026-12-10「查过的词等同划线」）：和面板同一帧画上（`pendingEdit`），进书里的划线列表和 `Marginalia.txt`，
+  导出里和普通划线一样是【黄】、不另标；查不到不划；长按的是已有划线就不再加。之后可以照常长按改色 / 删除
+  释义不滚动，按整行分屏（`TextMeasurer` 先排好再画，首帧就裁好），上下滑 / 右边距滚动提示条翻屏。点面板外面 / 返回 / 翻页 = 取消选区，面板随之消失
+- 数据（`tools/build_dict.py` 生成 `assets/dict/{hanzi,english}.dict`，入库；来源和 MIT 许可见 `assets/dict/NOTICE.txt`）：
+  汉字 = pwxcoo/chinese-xinhua 的 word.json 只取「基本解释」那半（详细解释是古文引文）+ mapull/chinese-dictionary 补解析不出的字，
+  共 1.9 万字，繁体 → 简体跳转；英文 = ECDICT 按 tag / 柯林斯 / 牛津 / 词频前 5 万筛到 5.8 万词，变形（went、children）做成跳转到原形。
+  源数据不入库，重生成时下载到任意目录传给脚本。APK 6.3 → 9.2MB
+- 格式：自写的排序表（词头 UTF-8 字节序），APK 里压缩存放，首次查词解到 `noBackupFilesDir/dict`（按 lastUpdateTime 判断要不要重解）后 mmap 二分查找，不进堆
+- 英文查找顺序：原样 → 小写 → 去所有格 → 规则还原词尾（-ies/-es/-s/-ed/-ing/-er/-est/-ly、双写辅音）；大写词小写也有的话两条都列（May / may）
+- 已知：新华数据是网上抓的，例句和释义之间的冒号丢了（「得到～奖」）；`build_dict.py` 只是如实转换
 
 ### 阅读时长（用户 2026-12-09）
 - 规则（KOReader 式）：只在阅读页前台计（`ReaderScreen` 的 `LifecycleStartEffect`，熄屏 / 切后台 / 离开即停）；时长 = 相邻两次操作的间隔之和，每段封顶 5 分钟。

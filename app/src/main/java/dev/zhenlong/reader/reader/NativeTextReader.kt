@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,12 +45,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.zhenlong.reader.MainActivity
+import dev.zhenlong.reader.ReaderApp
 import dev.zhenlong.reader.data.BookKind
 import dev.zhenlong.reader.data.Highlight
+import dev.zhenlong.reader.dict.Lookup
 import dev.zhenlong.reader.reader.text.Caret
 import dev.zhenlong.reader.reader.text.Mark
 import dev.zhenlong.reader.reader.text.Spot
 import dev.zhenlong.reader.ui.launchOrToast
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -61,6 +65,9 @@ private val BarGap = 16.dp
 /** 左右边距滑块的 1.0 档折算成多少 dp（和之前 Readium 的观感一致）。 */
 private const val MARGIN_UNIT_DP = 30
 
+/** 查词顺手划的线用哪个颜色：黄（[HighlightColors] 的序号）。 */
+private const val LOOKUP_COLOR = 0
+
 /** 一次按下最后成了什么：点按、拖动（翻页的滑动）、长按（开始选字）。 */
 private enum class Press { TAP, DRAG, LONG }
 
@@ -70,6 +77,7 @@ private enum class Press { TAP, DRAG, LONG }
  *
  * 划线（用户 2026-11-02，仿 Kobo）：长按选中一个词，按住拖动往两边扩；松手弹出颜色条，点颜色划上。
  * 松手后选区两端有把手，拖把手可以再调。长按已有的划线 = 改色 / 删除。选区不跨页。点按始终还是翻页。
+ * 颜色条上的查词图标（用户 2026-12-10）查内置词典，面板盖在半屏上（见 [DictionaryPanel]）；查到了就顺手划一道黄线（等同划线，进导出文本）。
  */
 @Composable
 internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, onBack: () -> Unit) {
@@ -90,6 +98,11 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
     val shownHighlights = pendingEdit?.invoke(highlights) ?: highlights
     val shownHighlightsNow by rememberUpdatedState(shownHighlights)
     val words = remember { WordFinder() }
+    val dictionary = remember { (activity.application as ReaderApp).dictionary }
+    val scope = rememberCoroutineScope()
+    // 查词面板跟着选区走：选区变了 / 没了（点外面、返回、翻页）就不显示
+    var lookup by remember { mutableStateOf<LookupResult?>(null) }
+    val shownLookup = lookup?.takeIf { it.selection == selection }
     val pickFontsFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) vm.setFontsFolder(uri)
     }
@@ -285,9 +298,9 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
                 if (p == null) return@Canvas
                 val document = ready.text.documentOf(p.chapter)
                 val marks = shownHighlights.filter { it.document == document }.map { Mark(it.startOffset, it.endOffset, highlightColor(it.color)) } +
-                    listOfNotNull(s?.takeIf { it.existing == null }?.let { Mark(it.start, it.end, SELECTION_COLOR) })
+                    listOfNotNull(s?.takeIf { it.existing == null && shownLookup == null }?.let { Mark(it.start, it.end, SELECTION_COLOR) })
                 drawIntoCanvas { p.layout.drawMarks(it.nativeCanvas, p.page, marks) }
-                if (s != null && s.settled && s.existing == null) {
+                if (s != null && s.settled && s.existing == null && shownLookup == null) {
                     p.layout.caretAt(p.page, s.start, end = false)?.let { drawHandle(it, atStart = true) }
                     p.layout.caretAt(p.page, s.end, end = true)?.let { drawHandle(it, atStart = false) }
                 }
@@ -299,11 +312,32 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
         PageFooter(page?.let { PageInfo(it.bookPage, it.bookPages) })
     }
 
-    selection?.takeIf { it.settled }?.let { s ->
-        SelectionBar(s, ready.text.documentOf(s.layout.chapter), vm, margins) { edit ->
-            pendingEdit = edit.display
-            edit.commit()
-            selection = null
+    if (shownLookup != null) {
+        DictionaryPanel(shownLookup, margins)
+    } else {
+        selection?.takeIf { it.settled }?.let { s ->
+            val text = s.layout.content.text.subSequence(s.start, s.end).toString()
+            val onLookup = {
+                scope.launch {
+                    val entries = runCatching { dictionary.lookup(text) }.getOrDefault(emptyList())
+                    // 查的时候选区没变才弹（第一次查要先解压词典）
+                    if (selectionNow != s) return@launch
+                    // 查到了的词等同划了一道黄线（用户 2026-12-10）：进书里的划线、进 Marginalia.txt。和面板同一帧画上，墨水屏只刷一次
+                    if (s.existing == null && entries.isNotEmpty()) {
+                        val document = ready.text.documentOf(s.layout.chapter)
+                        val draft = Highlight(bookId = "", document = document, startOffset = s.start, endOffset = s.end, color = LOOKUP_COLOR, text = "", createdAt = 0)
+                        pendingEdit = { list -> list + draft }
+                        vm.addHighlight(s.layout.chapter, s.start, s.end, LOOKUP_COLOR, s.layout.content.text)
+                    }
+                    lookup = LookupResult(s, text, entries)
+                }
+                Unit
+            }
+            SelectionBar(s, ready.text.documentOf(s.layout.chapter), vm, margins, onLookup.takeIf { Lookup.canLookUp(text) }) { edit ->
+                pendingEdit = edit.display
+                edit.commit()
+                selection = null
+            }
         }
     }
 
@@ -368,7 +402,7 @@ private class HighlightEdit(val display: (List<Highlight>) -> List<Highlight>, v
 
 /** 选区松手后的颜色条：放在选区下方，下面放不下就放上方；水平居中。 */
 @Composable
-private fun SelectionBar(s: Selection, document: String, vm: ReaderHostViewModel, margins: PaddingValues, onEdit: (HighlightEdit) -> Unit) {
+private fun SelectionBar(s: Selection, document: String, vm: ReaderHostViewModel, margins: PaddingValues, onLookup: (() -> Unit)?, onEdit: (HighlightEdit) -> Unit) {
     val density = LocalDensity.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val y = with(density) {
@@ -399,6 +433,7 @@ private fun SelectionBar(s: Selection, document: String, vm: ReaderHostViewModel
                     },
                 )
             },
+            onLookup = onLookup,
             onDelete = existing?.let { h ->
                 {
                     onEdit(HighlightEdit({ list -> list.filter { it.id != h.id } }) { vm.deleteHighlight(h) })

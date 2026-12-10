@@ -1,0 +1,14 @@
+<!-- 查词（划线颜色条）：一本书，封面上一只放大镜。同底栏图标：24dp、1.5 描边、圆头 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M19,15.5V19.5H7A2,2 0,0 1,5 17.5V6.5A2,2 0,0 1,7 4.5H19V15.5H7A2,2 0,0 0,5 17.5 M11.5,9.3m-2.6,0a2.6,2.6 0,1 1,5.2 0a2.6,2.6 0,1 1,-5.2 0 M13.4,11.2L15.4,13.2" />
+</vector>
