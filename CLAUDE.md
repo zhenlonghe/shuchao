@@ -33,6 +33,9 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
 ## 进度
 
 - [x] **M1 书架**（2026-09-17）：304 本测试库，冷启动到书架 ≈ 0.8s，全量扫描 ≈ 9s，增量重扫 ≈ 1s，PSS ≈ 39MB
+  - 2026-12-10 增量重扫 1.1s → 0.65s（真机书库 9 个文件夹）：几乎全花在 SAF 列目录上（系统那边 ≈ 2ms/条目），顶层之后各套文件夹改为并行查（8 路；
+    系统吞吐有限，再多没用）；书 id 的十六进制不用 `String.format`（`shortId`，有单测锁住和旧写法逐字相同）。
+    再快只能按文件夹 mtime 跳过没变的文件夹，但同名原地替换的书会漏掉，没做
   - 同日按用户要求打磨：4×3、去标题去横线、设置页只剩「书库文件夹」（11-03 去掉了「关于」，版本号改成页面最底下一行灰色小字）
 - [x] **M2 文字阅读器**（2026-09-17）：最初用 Readium 3.3.0（现在只作为「原版」模式保留，默认走原生文字引擎，见下）。以下是 Readium 的数据：章内翻页 ≈ 125ms，跨章 ≈ 175ms；开书到首页 ≈ 1.4s（章首）/ 1.8s（章中恢复），
   首次开书（WebView 冷）≈ 2.4s —— **略超 §9 的 1.5s**，时间几乎全在 Readium/WebView 内部（我们自己的开书只占 ≈ 250ms）。阅读中 PSS ≈ 160MB
@@ -101,6 +104,10 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
 - **验收**：`adb install` 之后 dexopt 仍是 `verify`，要等系统夜间 bg-dexopt 才会按 profile 编；立刻看效果用
   `adb shell cmd package compile -m speed-profile -f dev.zhenlong.reader`（`dumpsys package dexopt` 看 status），再量 `Fully drawn`。
   `cmd package compile --reset` 回到 verify
+- **坑（2026-12-10）**：装完**立刻** compile 的话 profile 还是空的（profileinstaller 要等 app 启动后才写），结果仍是 `verify`、代码全在解释器里跑，
+  量出来的数没有意义（《情人》开书 2.3s vs 编译后 0.37s，jsoup 慢 3 倍）。正确顺序：装 → 启动一次等几秒 →
+  `am broadcast -a androidx.profileinstaller.action.INSTALL_PROFILE -n dev.zhenlong.reader/androidx.profileinstaller.ProfileInstallReceiver` → compile → 确认 status=speed-profile。
+  重采时把新采的和旧文件**合并**再 `sort -u`（R8 类合并让一些签名带着别的类名，属正常）
 
 ### 原生文字引擎（`reader/text/`，2026-09-17，用户反馈文字书开书 3–4s 之后）
 - **文字书默认不再走 Readium / WebView**。真机录屏实测《Apple in China》：白屏到出字 3.9s（第二次 3.1s）→ **0.6s（第二次 0.2–0.4s）**；
@@ -115,6 +122,16 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
   分页 / `topInset` 用 `contentBottom()`（行底减段距），段尾那截空白不算内容。只改 span、不改字符，划线 / 进度偏移不受影响
 - 细节：行距滑块是 CSS 含义（字号 × 倍数），StaticLayout 的倍数乘的是字体自然行高，要换算；源码里两个汉字间的**换行**不产生空格（真空格保留）；
   段首全角空格去掉、统一用两字缩进；每章一支自己的 TextPaint（后台排版和主线程绘制并发）；自定义字体用 `Typeface.Builder(fd)` 直接映射，22MB 也不慢
+- **开书性能**（2026-12-10，真机 speed-profile 编译后量，`Reader: first page in`）：
+  - `ChapterParser` 先写 StringBuilder、span 另记（`SpanList`），最后一次性建 SpannableStringBuilder。逐字往 SpannableStringBuilder 里 append 是平方级
+    （每改一个字都要过一遍已有 span）：《情人》单章 5.7 万字解析 1.44s → 0.12s，《老人与海》72×。改写时在真机上对 9 本书 444 章逐章比对了文字 / span（类型、位置、顺序）/ 锚点，全部一致
+  - 长章节**先排一截**：`ChapterLayout(upTo, from, pageStart, firstPage, knownPages)` 只排 [from, upTo)，末尾两页不算数（StaticLayout 末行不加行距，会影响分界）；
+    显示后 `TextEngine.complete()` 在后台排整章，下次翻页换过去（分页逐页核对过一致）。章首 / 跳目录：只排到目标之后 5 页
+  - 续读：存进度时 locator 多存 `locations.page = {layout, index, count}`（`PageHint`：参数指纹、本章第几页、共几页）。参数没变就从读到的那页所在段排起，
+    页号 / 总页数直接用存的，不用排前面的部分。指纹含 `LAYOUT_VERSION`（`ReaderHostViewModel`）——**改了解析 / 排版 / 分页的输出就加一**，否则旧提示会把页号算错
+  - 结果：《情人》读到第 73 页续读 2.07s → 0.36s；小章节（几千字）≈ 0.3s 不变——剩下的是一堆零碎固定开销（SAF 开文件 ≈ 50ms、界面测版心 ≈ 60ms、
+    首次排版按字形从 FreeType 取度量；试过开书时并行预热排版，没用，撤了）。章内插图读尺寸 ≈ 0.3ms/张，不值得优化
+  - 已知：没有页号提示时（升级后第一次 / 改了字号后跳到长章节）总页数先按已排部分的密度估，整章排完后的下一页会校正（《老人与海》154 → 127）
 - 版心不「偏上」（用户 2026-09-17 反馈）：整页文字多出来的那不到一行的空白上下均分（`ChapterLayout.topInset`），只有一张图的页垂直居中，
   章末半页照常顶着上沿；下留白 = 上留白 − 页脚高 + 6dp（`bottomMarginDp`，页脚算进下边距里），原版模式共用
 - 进度存 `locatorJson`，Readium 兼容格式外加 `locations.charOffset`（精确到字）；改字号 / 边距后保持「读到的那个字」不动，而不是页号

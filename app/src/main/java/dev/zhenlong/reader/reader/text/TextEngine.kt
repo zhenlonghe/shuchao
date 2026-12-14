@@ -24,7 +24,10 @@ class TextPage(val layout: ChapterLayout, val page: Int, val bookPage: Int, val 
     val chapterLength get() = layout.content.text.length
 }
 
-/** 排版参数；任何一项变了，已排好的章节全部作废。 */
+/**
+ * 排版参数；任何一项变了，已排好的章节全部作废。
+ * [key]：这组参数的指纹（字体用文件而不是 Typeface 对象），跨进程不变，存进度时一起存（[PageHint]）。
+ */
 data class TextParams(
     val width: Int,
     val height: Int,
@@ -32,11 +35,19 @@ data class TextParams(
     val lineHeight: Float,
     val typeface: Typeface,
     val density: Float,
+    val key: String,
 )
+
+/**
+ * 存进度时顺手记下：在 [key] 这组参数下，读到的那一页是本章第 [page] 页（从 0 起）、本章共 [pages] 页。
+ * 下次开书参数没变，就只从这一页所在的段排起，不用把这一章前面的部分全排一遍（见 [ChapterLayout] 的 from）。
+ */
+data class PageHint(val key: String, val page: Int, val pages: Int)
 
 /** 在某一章里落到哪儿。 */
 sealed interface Spot {
-    data class Offset(val offset: Int) : Spot
+    /** [hint]：[offset] 是一页的开头，那一页在当时的参数下是第几页（开书恢复进度时才有）。 */
+    data class Offset(val offset: Int, val hint: PageHint? = null) : Spot
     data class Progression(val fraction: Double) : Spot
     data class Anchor(val id: String) : Spot
     data object LastPage : Spot
@@ -80,10 +91,16 @@ class TextEngine(
 
     fun turn(forward: Boolean) {
         val now = _page.value ?: return
-        val next = now.page + if (forward) 1 else -1
+        var layout = now.layout
+        var page = now.page
+        // 开书时只排了一截的章，整章排好了就换过去（分页相同，页号不变）
+        if (!layout.complete) layouts[now.chapter]?.takeIf { it.complete }?.let { layout = it; page = it.pageOf(now.offset) }
+        val next = page + if (forward) 1 else -1
         when {
-            next in 0 until now.layout.pageCount && picturesReady(now.layout, next) -> show(now.layout, next)
-            next in 0 until now.layout.pageCount -> go(now.chapter, Spot.Offset(now.layout.startOffset(next)))
+            next in layout.pages && picturesReady(layout, next) -> show(layout, next)
+            next in layout.pages -> go(now.chapter, Spot.Offset(layout.startOffset(next)))
+            !layout.complete && forward -> go(now.chapter, Spot.Offset(layout.coveredEnd))
+            !layout.complete && next >= 0 -> go(now.chapter, Spot.Offset(layout.startOffset(layout.pages.first) - 1))
             forward && now.chapter + 1 < documents.size -> go(now.chapter + 1, Spot.Offset(0))
             !forward && now.chapter > 0 -> go(now.chapter - 1, Spot.LastPage)
         }
@@ -128,22 +145,23 @@ class TextEngine(
             while (true) {
                 val p = params ?: return@launch
                 val (chapter, spot) = target ?: break
-                val layout = layouts[chapter] ?: build(chapter, p) ?: run { target = null; return@launch }
+                val have = layouts[chapter]
+                val layout = when {
+                    have == null -> build(chapter, p, spot)
+                    have.covers(offsetOf(have.content, spot)) -> have
+                    else -> complete(have, p)
+                } ?: run { target = null; return@launch }
                 if (p != params) continue
-                val page = when (spot) {
-                    is Spot.Offset -> layout.pageOf(spot.offset)
-                    is Spot.Progression -> layout.pageOf((spot.fraction * layout.content.text.length).toInt())
-                    is Spot.Anchor -> layout.pageOf(layout.content.anchors[spot.id] ?: 0)
-                    Spot.LastPage -> layout.pageCount - 1
-                }
+                val page = if (spot == Spot.LastPage) layout.pages.last else layout.pageOf(offsetOf(layout.content, spot))
                 decodePictures(layout, page)
                 if (target != chapter to spot) continue
                 target = null
                 show(layout, page)
 
-                // 备好下一步：前后页的图、下一章的版
+                // 备好下一步：前后页的图、这一章没排完的部分、下一章的版
                 decodePictures(layout, page + 1)
                 decodePictures(layout, page - 1)
+                if (!layout.complete && p == params && layouts[chapter] === layout) complete(layout, p)
                 if (target == null && p == params && chapter + 1 < documents.size && chapter + 1 !in layouts) build(chapter + 1, p)
                 if (target == null) break
             }
@@ -151,22 +169,36 @@ class TextEngine(
         }
     }
 
+    private fun offsetOf(content: ChapterText, spot: Spot): Int = when (spot) {
+        is Spot.Offset -> spot.offset
+        is Spot.Progression -> (spot.fraction * content.text.length).toInt()
+        is Spot.Anchor -> content.anchors[spot.id] ?: 0
+        Spot.LastPage -> Int.MAX_VALUE
+    }
+
     private fun show(layout: ChapterLayout, page: Int) {
-        estimator.record(layout.chapter, layout.pageCount)
-        val (bookPage, bookPages) = estimator.locate(layout.chapter, page + 1) ?: (page + 1 to layout.pageCount)
+        estimator.record(layout.chapter, layout.estimatedPageCount)
+        val (bookPage, bookPages) = estimator.locate(layout.chapter, page + 1) ?: (page + 1 to layout.estimatedPageCount)
         _page.value = TextPage(layout, page, bookPage, bookPages, footerTitles.getOrNull(layout.chapter))
         // 章内翻页走的是同步路径，这里顺手把再下一页的图也备上，并放掉走远了的
         scope.launch {
             decodePictures(layout, page + 1)
             decodePictures(layout, page - 1)
-            for (far in listOf(page - 2, page + 2)) if (far in 0 until layout.pageCount) layout.pictures(far).forEach { it.bitmap = null }
+            for (far in listOf(page - 2, page + 2)) if (far in layout.pages) layout.pictures(far).forEach { it.bitmap = null }
         }
+    }
+
+    /** 存进度时一起存的页号提示；整章页数还不知道就不存。 */
+    fun hintOf(page: TextPage): PageHint? {
+        val key = params?.key ?: return null
+        val pages = page.layout.knownPageCount ?: layouts[page.chapter]?.takeIf { it.complete }?.knownPageCount ?: return null
+        return PageHint(key, page.page, pages)
     }
 
     private fun picturesReady(layout: ChapterLayout, page: Int) = layout.pictures(page).all { it.bitmap != null }
 
     private suspend fun decodePictures(layout: ChapterLayout, page: Int) {
-        if (page !in 0 until layout.pageCount) return
+        if (page !in layout.pages) return
         val missing = layout.pictures(page).filter { it.bitmap == null }
         if (missing.isEmpty()) return
         withContext(Dispatchers.Default) {
@@ -181,13 +213,20 @@ class TextEngine(
         }
     }
 
-    private suspend fun build(chapter: Int, p: TextParams): ChapterLayout? = withContext(Dispatchers.Default) {
-        // 每章一支自己的画笔：排版在后台线程，主线程同时可能在用别的章的画笔画
-        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.BLACK
-            textSize = p.textSize
-            typeface = p.typeface
-        }
+    // 每章一支自己的画笔：排版在后台线程，主线程同时可能在用别的章的画笔画（画的时候会改描边、字距）
+    private fun paintFor(p: TextParams) = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.BLACK
+        textSize = p.textSize
+        typeface = p.typeface
+    }
+
+    /**
+     * 解析 + 排版一章。章很长、要去的地方后面还有很多字时（开书、跳目录），先只排到那一页之后几页就交出去，
+     * 整章在显示之后接着排（[complete]）。续读时有页号提示（[PageHint]）就从读到的那一页所在的段排起。
+     * 真机《情人》一章 5.7 万字、读到第 73 页：整章排版 ≈ 0.4s → 只排 5 页 ≈ 0.07s。
+     */
+    private suspend fun build(chapter: Int, p: TextParams, spot: Spot = Spot.LastPage): ChapterLayout? = withContext(Dispatchers.Default) {
+        val paint = paintFor(p)
         runCatching {
             val document = documents[chapter]
             val parser = ChapterParser(em = p.textSize.toInt()) { src ->
@@ -198,16 +237,56 @@ class TextEngine(
                     PictureSpan(entry, bounds.outWidth, bounds.outHeight, p.width, p.height, p.textSize, p.density)
                 } else null
             }
-            val bytes = zip.readBytes(zip.entries.getValue(document), MAX_XHTML_BYTES)
-            ChapterLayout(chapter, parser.parse(bytes, titles.getOrNull(chapter)), paint, p.width, p.height, p.lineHeight)
+            val content = parser.parse(zip.readBytes(zip.entries.getValue(document), MAX_XHTML_BYTES), titles.getOrNull(chapter))
+            val target = offsetOf(content, spot)
+            val partial = partialEnd(content, target, p)?.let { upTo ->
+                val hint = (spot as? Spot.Offset)?.hint?.takeIf { it.key == p.key && it.page in 0 until it.pages && target in 1 until content.text.length }
+                if (hint != null) {
+                    // 上次读到的那一页：从它所在的段排起
+                    val from = content.text.lastIndexOf('\n', target - 1) + 1
+                    ChapterLayout(chapter, content, paint, p.width, p.height, p.lineHeight, upTo, from, target, hint.page, hint.pages)
+                        .takeIf { it.covers(target) }
+                } else null
+                    ?: ChapterLayout(chapter, content, paint, p.width, p.height, p.lineHeight, upTo).takeIf { it.covers(target) }
+            }
+            partial ?: ChapterLayout(chapter, content, paint, p.width, p.height, p.lineHeight)
         }.getOrElse {
             // 坏掉的一章不能把整本书卡住
             ChapterLayout(chapter, ChapterText(SpannedString("（这一章无法显示）"), emptyMap()), paint, p.width, p.height, p.lineHeight)
         }
     }.also { if (it != null && p == params) layouts[chapter] = it }
 
+    /**
+     * 只排前半截的话排到哪（段首）；不值得（章不长、要去的地方离章末不远）= null。
+     * 多排 [PARTIAL_PAGES] 页的量：末尾两页不算数，剩下的够翻几页，整章一般已经在后台排好了。
+     */
+    private fun partialEnd(content: ChapterText, target: Int, p: TextParams): Int? {
+        val text = content.text
+        if (target >= text.length) return null
+        // 一页大约多少字：汉字一个字一个字宽，西文一个字母约半个字宽
+        val sample = text.subSequence(target, minOf(text.length, target + 400))
+        val cjk = sample.count { it in '\u2E80'..'\u9FFF' || it in '\uF900'..'\uFFEF' } > sample.length / 2
+        val perLine = (if (cjk) 1 else 2) * p.width / p.textSize
+        val lines = p.height / (p.textSize * p.lineHeight)
+        val margin = (PARTIAL_PAGES * perLine * lines).toInt()
+        val newline = text.indexOf('\n', target + margin)
+        if (newline < 0) return null
+        val upTo = newline + 1
+        return upTo.takeIf { text.length - upTo >= margin }
+    }
+
+    /** 把只排了前半截的章整章排完。 */
+    private suspend fun complete(partial: ChapterLayout, p: TextParams): ChapterLayout {
+        val full = withContext(Dispatchers.Default) {
+            ChapterLayout(partial.chapter, partial.content, paintFor(p), p.width, p.height, p.lineHeight)
+        }
+        if (p == params) layouts[partial.chapter] = full
+        return full
+    }
+
     private companion object {
         const val MAX_XHTML_BYTES = 16L * 1024 * 1024
         const val MAX_IMAGE_BYTES = 64L * 1024 * 1024
+        const val PARTIAL_PAGES = 5
     }
 }

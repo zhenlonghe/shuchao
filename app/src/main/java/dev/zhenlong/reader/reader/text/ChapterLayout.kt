@@ -92,9 +92,31 @@ class Mark(val start: Int, val end: Int, val color: Int)
 class Caret(val x: Float, val top: Float, val bottom: Float)
 
 /** 一章排好版、分好页的结果。 */
-class ChapterLayout(val chapter: Int, val content: ChapterText, paint: TextPaint, width: Int, private val pageHeight: Int, lineHeight: Float) {
+class ChapterLayout(
+    val chapter: Int,
+    val content: ChapterText,
+    paint: TextPaint,
+    width: Int,
+    private val pageHeight: Int,
+    lineHeight: Float,
+    /**
+     * 只排到这里（必须落在段首）。段落各自断行，前面每一行和整章排出来的一样，分页也一样——
+     * 只有最后两页例外：最后一行没有行距（StaticLayout 不给末行加），会让它和上一页的分界不同。所以这两页不算进 [pages]。
+     */
+    upTo: Int = content.text.length,
+    /**
+     * 从第 [firstPage] 页排起，这一页从 [pageStart] 这个字开始（上次读到的那一页，见 [PageHint]），[from] 是它所在段的段首。
+     * 分页是从每页第一行往下贪心装的，只看这一行和后面的行，所以从这一页往后的分页和整章排出来的一样。
+     */
+    from: Int = 0,
+    private val pageStart: Int = from,
+    private val firstPage: Int = 0,
+    /** 整章的页数，已知的话（[PageHint]）。 */
+    private val knownPages: Int? = null,
+) {
     private companion object {
         const val MAX_JUSTIFY = 0.25f   // 差超过版心 1/4 的行不拉
+        const val UNTRUSTED_PAGES = 2
     }
 
     // 行距滑块是 CSS 的含义（行高 = 字号 × 倍数）；StaticLayout 的倍数却是乘在字体的自然行高上的，要换算
@@ -109,10 +131,16 @@ class ChapterLayout(val chapter: Int, val content: ChapterText, paint: TextPaint
     // ChapterText 每次排版都是新解析出来的，直接挂上，不复制整章
     init {
         val text = content.text
-        if (paragraphGap > 0 && text is Spannable) text.setSpan(ParagraphGap(paragraphGap), 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        // 同一份 ChapterText 先排前半截、再排整章（见 [upTo]）：段距只挂一次，挂两个会垫两遍
+        if (paragraphGap > 0 && text is Spannable && text.getSpans(0, text.length, ParagraphGap::class.java).isEmpty()) {
+            text.setSpan(ParagraphGap(paragraphGap), 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        }
     }
 
-    val layout: StaticLayout = StaticLayout.Builder.obtain(content.text, 0, content.text.length, paint, width)
+    /** 整章都排了。否则只排了 [from, upTo)（长章节开书先出第一屏，见 [TextEngine]），末尾两页不算数。 */
+    val complete = from == 0 && upTo >= content.text.length
+
+    val layout: StaticLayout = StaticLayout.Builder.obtain(content.text, from, upTo.coerceAtMost(content.text.length), paint, width)
         .setLineSpacing(0f, spacing)
         .setBreakStrategy(LineBreaker.BREAK_STRATEGY_HIGH_QUALITY)
         .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NORMAL)
@@ -129,13 +157,36 @@ class ChapterLayout(val chapter: Int, val content: ChapterText, paint: TextPaint
     private fun contentBottom(line: Int) = layout.getLineBottom(line) - gapBelow(line)
 
     /** 每页的第一行；最后多放一个哨兵 = 总行数。 */
-    private val pageStarts: IntArray = paginate()
-    val pageCount get() = pageStarts.size - 1
+    /** [pageStart] 在这次排版里正好是一行的开头（参数变了的话不是，这次部分排版作废）。 */
+    private val firstLine = layout.getLineForOffset(pageStart).takeIf { layout.getLineStart(it) == pageStart }
 
-    private fun paginate(): IntArray {
+    /** 每页的第一行（下标 = 页号 − [firstPage]）；最后多放一个哨兵 = 总行数。 */
+    private val pageStarts: IntArray = firstLine?.let(::paginate) ?: intArrayOf(0, 0)
+
+    /** 可以显示的页（算数的页）。整章排完时 = 0 until 整章页数。 */
+    private val trusted = if (complete) pageStarts.size - 1 else (pageStarts.size - 1 - UNTRUSTED_PAGES).coerceAtLeast(0)
+    val pages: IntRange = firstPage until firstPage + trusted
+
+    /** 整章的页数；没排完又不知道 = null。 */
+    val knownPageCount: Int? = if (complete) trusted else knownPages
+
+    /** 没排完时：排好的部分到哪个字为止（第一个不算数的页从这里开始）。 */
+    val coveredEnd: Int get() = if (complete) content.text.length else layout.getLineStart(pageStarts[trusted])
+
+    /** [offset] 落在排好的页里。 */
+    fun covers(offset: Int): Boolean = complete || (trusted > 0 && offset >= pageStart && offset < coveredEnd)
+
+    /** 估全书页码用：没排完又不知道整章页数的，按已排部分的密度推算。 */
+    val estimatedPageCount: Int
+        get() = knownPageCount ?: maxOf(pages.last + 2, firstPage + (trusted.toDouble() * (content.text.length - pageStart) / (coveredEnd - pageStart).coerceAtLeast(1)).toInt())
+
+    /** 页号 → [pageStarts] 的下标。 */
+    private fun local(page: Int) = (page - firstPage).coerceIn(0, (trusted - 1).coerceAtLeast(0))
+
+    private fun paginate(firstLine: Int): IntArray {
         val starts = ArrayList<Int>()
         val lines = layout.lineCount
-        var line = 0
+        var line = firstLine
         while (line < lines) {
             starts += line
             val top = layout.getLineTop(line)
@@ -160,13 +211,14 @@ class ChapterLayout(val chapter: Int, val content: ChapterText, paint: TextPaint
         val line = layout.getLineForOffset(offset.coerceIn(0, content.text.length))
         var page = pageStarts.binarySearch(line)
         if (page < 0) page = -page - 2
-        return page.coerceIn(0, pageCount - 1)
+        return firstPage + page.coerceIn(0, (trusted - 1).coerceAtLeast(0))
     }
 
-    fun startOffset(page: Int): Int = layout.getLineStart(pageStarts[page.coerceIn(0, pageCount - 1)])
+    fun startOffset(page: Int): Int = layout.getLineStart(pageStarts[local(page)])
 
-    fun pictures(page: Int): Array<PictureSpan> {
-        val p = page.coerceIn(0, pageCount - 1)
+    fun pictures(page: Int): Array<PictureSpan> = localPictures(local(page))
+
+    private fun localPictures(p: Int): Array<PictureSpan> {
         val from = layout.getLineStart(pageStarts[p])
         val to = layout.getLineEnd(pageStarts[p + 1] - 1)
         return content.text.getSpans(from, to, PictureSpan::class.java)
@@ -190,7 +242,7 @@ class ChapterLayout(val chapter: Int, val content: ChapterText, paint: TextPaint
     private fun isPictureOnly(p: Int): Boolean {
         val from = layout.getLineStart(pageStarts[p])
         val to = layout.getLineEnd(pageStarts[p + 1] - 1)
-        return pictures(p).size == 1 && (from until to).all { i ->
+        return localPictures(p).size == 1 && (from until to).all { i ->
             val c = content.text[i]
             c == '\uFFFC' || c == '\u200B' || c.isWhitespace()
         }
@@ -205,7 +257,7 @@ class ChapterLayout(val chapter: Int, val content: ChapterText, paint: TextPaint
      * 断行不变、分页不变，只是画的时候每个字挪一点。英文 / 中英混排（行里有空格）仍由 StaticLayout 拉空格。
      */
     fun draw(canvas: Canvas, page: Int, emboldenEm: Float = 0f) {
-        val p = page.coerceIn(0, pageCount - 1)
+        val p = local(page)
         val first = pageStarts[p]
         val last = pageStarts[p + 1] - 1
         val top = layout.getLineTop(first)
@@ -255,7 +307,7 @@ class ChapterLayout(val chapter: Int, val content: ChapterText, paint: TextPaint
      */
     fun drawMarks(canvas: Canvas, page: Int, marks: List<Mark>) {
         if (marks.isEmpty()) return
-        val p = page.coerceIn(0, pageCount - 1)
+        val p = local(page)
         val first = pageStarts[p]
         val last = pageStarts[p + 1] - 1
         canvas.save()
@@ -355,7 +407,7 @@ class ChapterLayout(val chapter: Int, val content: ChapterText, paint: TextPaint
      * [end] = 这是一段的结尾：落在行首时算上一行的行尾，而不是下一行的开头。
      */
     fun caretAt(page: Int, offset: Int, end: Boolean): Caret? {
-        val p = page.coerceIn(0, pageCount - 1)
+        val p = local(page)
         val line = layout.getLineForOffset(if (end && offset > 0) offset - 1 else offset)
         if (line < pageStarts[p] || line >= pageStarts[p + 1]) return null
         val dy = topInset(p) - layout.getLineTop(pageStarts[p]).toFloat()
@@ -387,7 +439,7 @@ class ChapterLayout(val chapter: Int, val content: ChapterText, paint: TextPaint
     }
 
     private fun hit(page: Int, x: Float, y: Float, clamp: Boolean): Pair<Int, Int>? {
-        val p = page.coerceIn(0, pageCount - 1)
+        val p = local(page)
         val first = pageStarts[p]
         val last = pageStarts[p + 1] - 1
         var line = layout.getLineForVertical(layout.getLineTop(first) + y.toInt() - topInset(p))
@@ -414,7 +466,7 @@ class ChapterLayout(val chapter: Int, val content: ChapterText, paint: TextPaint
 
     /** 这一页正文的字符区间 [start, end)。 */
     fun pageRange(page: Int): IntRange {
-        val p = page.coerceIn(0, pageCount - 1)
+        val p = local(page)
         return layout.getLineStart(pageStarts[p]) until layout.getLineEnd(pageStarts[p + 1] - 1)
     }
 

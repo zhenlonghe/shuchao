@@ -4,6 +4,7 @@ import dev.zhenlong.reader.scan.EpubMetaParser
 import dev.zhenlong.reader.scan.NaturalOrder
 import dev.zhenlong.reader.scan.TocItem
 import dev.zhenlong.reader.scan.ZipReader
+import dev.zhenlong.reader.scan.shortId
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -16,6 +17,16 @@ import java.util.zip.ZipOutputStream
 import kotlin.random.Random
 
 class ScanTest {
+
+    @Test
+    fun shortIdMatchesOriginalFormat() {
+        // 书 / 套的 id 是库里的主键：换实现后必须和原来的写法逐字相同
+        fun reference(s: String) = java.security.MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).take(10).joinToString("") { "%02x".format(it) }
+        val random = Random(1)
+        val samples = listOf("", "content://com.android.externalstorage.documents/tree/primary%3ABooks/document/primary%3ABooks%2F%E7%BA%A2.epub") +
+            List(2000) { String(CharArray(random.nextInt(1, 120)) { (random.nextInt(32, 0x9FFF)).toChar() }) }
+        for (s in samples) assertEquals(reference(s), shortId(s))
+    }
 
     private fun zipOf(vararg files: Pair<String, ByteArray>, storedNames: Set<String> = emptySet()): ZipReader {
         val file = File.createTempFile("test", ".epub").apply { deleteOnExit() }

@@ -21,6 +21,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +32,23 @@ import java.security.MessageDigest
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.roundToInt
+
+/**
+ * 书 / 套的 id：URI 的 SHA-1 取前 10 字节、小写十六进制（20 个字符）。是库里的主键，算法不能变。
+ * 不用 `"%02x".format`：Android 上 String.format 很慢，增量重扫时 300 多本书光算 id 就要几十毫秒。
+ */
+internal fun shortId(s: String): String {
+    val digest = MessageDigest.getInstance("SHA-1").digest(s.toByteArray())
+    val out = CharArray(20)
+    for (i in 0 until 10) {
+        val b = digest[i].toInt() and 0xFF
+        out[i * 2] = HEX[b ushr 4]
+        out[i * 2 + 1] = HEX[b and 0x0F]
+    }
+    return String(out)
+}
+
+private val HEX = "0123456789abcdef".toCharArray()
 
 sealed interface ScanState {
     data object Idle : ScanState
@@ -50,6 +68,7 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
     private val thumbSize = shelfCoverSizePx(context.resources.displayMetrics)
     private val order = NaturalOrder()
     private val parseDispatcher = Dispatchers.IO.limitedParallelism(PARSE_PARALLELISM)
+    private val walkDispatcher = Dispatchers.IO.limitedParallelism(WALK_PARALLELISM)
 
     private class FoundFile(val uri: Uri, val name: String, val lastModified: Long, val size: Long)
     private class FoundSeries(val docId: String, val name: String) {
@@ -84,20 +103,21 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
         if (rebuildThumbs) coverDir.listFiles()?.forEach { if (it.name.startsWith("s_")) it.delete() }
 
         // 1. 遍历目录树
+        // 每个文件夹一次 SAF 查询，系统那边每个条目 ≈ 2ms（真机 9 个文件夹串行 ≈ 1s）：顶层列完后各套的文件夹并行查
         val singles = ArrayList<FoundFile>()
-        val seriesList = ArrayList<FoundSeries>()
+        val dirs = ArrayList<FoundSeries>()
         listChildren(root, DocumentsContract.getTreeDocumentId(root)) { docId, name, mime, modified, size ->
             when {
                 name.isHidden() -> {}
-                mime == Document.MIME_TYPE_DIR -> {
-                    val series = FoundSeries(docId, name)
-                    collectSeries(root, docId, series, topLevel = true)
-                    if (series.books.isNotEmpty()) seriesList += series
-                }
+                mime == Document.MIME_TYPE_DIR -> dirs += FoundSeries(docId, name)
                 name.isEpub() ->
                     singles += FoundFile(DocumentsContract.buildDocumentUriUsingTree(root, docId), name, modified, size)
             }
         }
+        coroutineScope {
+            dirs.map { series -> async(walkDispatcher) { collectSeries(root, series.docId, series, topLevel = true) } }.awaitAll()
+        }
+        val seriesList = dirs.filter { it.books.isNotEmpty() }
 
         // 2. 增量解析：未变化的直接沿用，其余并行解析；按原顺序 await，落库和进度保持单线程
         val existing = dao.allBooks().associateBy { it.id }
@@ -295,13 +315,13 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
     /** 点开头的文件 / 目录一律不看：macOS 拷贝带来的 `._xxx.epub` 伴生文件、`.Trashes` 等，不是书。 */
     private fun String.isHidden() = startsWith(".")
 
-    private fun hash(s: String): String =
-        MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).take(10).joinToString("") { "%02x".format(it) }
+    private fun hash(s: String): String = shortId(s)
 
     private companion object {
         const val TAG = "LibraryScanner"
         const val BATCH = 20
         const val PARSE_PARALLELISM = 4
+        const val WALK_PARALLELISM = 8
         const val PROGRESS_INTERVAL_MS = 300L
         const val THUMB_VERSION = 5   // 1 = 320px 宽原图；2 = 灰度（撤）；3/4 = 自动色阶（撤）；5 = 书架实际像素、彩色、饱和度 1.25、γ0.85
         const val GAMMA = 0.85f

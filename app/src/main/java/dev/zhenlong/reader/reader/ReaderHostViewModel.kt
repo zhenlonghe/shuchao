@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
@@ -15,6 +16,7 @@ import dev.zhenlong.reader.data.BookKind
 import dev.zhenlong.reader.data.Highlight
 import dev.zhenlong.reader.data.ReaderFont
 import dev.zhenlong.reader.data.ReaderStyle
+import dev.zhenlong.reader.reader.text.PageHint
 import dev.zhenlong.reader.reader.text.Spot
 import dev.zhenlong.reader.reader.text.TextEngine
 import dev.zhenlong.reader.reader.text.TextParams
@@ -138,7 +140,9 @@ class ReaderHostViewModel(app: Application, savedState: SavedStateHandle) : Andr
     /** 库里存的位置落在章内哪儿：原生引擎存的有精确的字符偏移，Readium 存的只有章内进度。 */
     private fun startSpot(locatorJson: String?): Spot = runCatching {
         val locations = JSONObject(locatorJson!!).getJSONObject("locations")
-        if (locations.has("charOffset")) Spot.Offset(locations.getInt("charOffset")) else Spot.Progression(locations.optDouble("progression", 0.0))
+        if (!locations.has("charOffset")) return@runCatching Spot.Progression(locations.optDouble("progression", 0.0))
+        val hint = locations.optJSONObject("page")?.let { PageHint(it.getString("layout"), it.getInt("index"), it.getInt("count")) }
+        Spot.Offset(locations.getInt("charOffset"), hint)
     }.getOrDefault(Spot.Offset(0))
 
     /** 切换模式，从同一处接着读。[chapterHint] / [progressionHint]：从「原版」（Readium）切出来时它读到的位置。 */
@@ -186,7 +190,12 @@ class ReaderHostViewModel(app: Application, savedState: SavedStateHandle) : Andr
         val (w, h, density) = textViewport ?: return
         val engine = (_state.value as? HostState.Ready)?.text ?: return
         val style = textStyle.value
-        engine.setParams(TextParams(w, h, BASE_TEXT_SP * spToPx * style.fontScale.toFloat(), style.lineHeight.toFloat(), typefaceOf(style), density))
+        val textSize = BASE_TEXT_SP * spToPx * style.fontScale.toFloat()
+        val lineHeight = style.lineHeight.toFloat()
+        // 跨进程不变的指纹：字体用文件 URI；系统升级可能换字体 / 断行规则，带上系统版本；排版代码改了就改 LAYOUT_VERSION
+        val font = if (style.font == ReaderFont.CUSTOM) _fonts.value.firstOrNull { it.fileName == style.customFont }?.uri?.toString() ?: "system" else "system"
+        val key = listOf(LAYOUT_VERSION, Build.VERSION.INCREMENTAL, w, h, textSize, lineHeight, density, font).joinToString("|")
+        engine.setParams(TextParams(w, h, textSize, lineHeight, typefaceOf(style), density, key))
     }
 
     private fun typefaceOf(style: ReaderStyle): Typeface = when (style.font) {
@@ -336,7 +345,7 @@ class ReaderHostViewModel(app: Application, savedState: SavedStateHandle) : Andr
             BookKind.TEXT -> ready.text.page.value?.let { p ->
                 Progress(
                     p.chapter,
-                    locatorJson(ready, p.chapter, p.offset.toDouble() / p.chapterLength.coerceAtLeast(1), p.offset),
+                    locatorJson(ready, p.chapter, p.offset.toDouble() / p.chapterLength.coerceAtLeast(1), p.offset, ready.text.hintOf(p)),
                     null,
                     p.bookPage.toFloat() / p.bookPages.coerceAtLeast(1),   // 估算页码，随阅读校准
                 )
@@ -345,10 +354,11 @@ class ReaderHostViewModel(app: Application, savedState: SavedStateHandle) : Andr
         }
     }
 
-    private fun locatorJson(ready: HostState.Ready, chapter: Int, progression: Double, charOffset: Int?): String {
+    private fun locatorJson(ready: HostState.Ready, chapter: Int, progression: Double, charOffset: Int?, hint: PageHint? = null): String {
         val document = ready.manga.documents[chapter]
         val locations = JSONObject().put("progression", progression)
         if (charOffset != null) locations.put("charOffset", charOffset)
+        if (hint != null) locations.put("page", JSONObject().put("layout", hint.key).put("index", hint.page).put("count", hint.pages))
         return JSONObject()
             .put("href", Url.fromDecodedPath(document)?.toString() ?: document)
             .put("type", "application/xhtml+xml")
@@ -392,6 +402,8 @@ class ReaderHostViewModel(app: Application, savedState: SavedStateHandle) : Andr
 
     private companion object {
         const val TAG = "Reader"
+        /** 解析 / 排版 / 分页的代码改了（同样的参数排出来的页会不同）就加一：旧进度里的页号提示作废。 */
+        const val LAYOUT_VERSION = 1
         const val BASE_TEXT_SP = 16f   // 字号滑块 1.0 档；和之前 Readium 的默认字号一致
         const val SAVE_DEBOUNCE_MS = 1_000L
     }

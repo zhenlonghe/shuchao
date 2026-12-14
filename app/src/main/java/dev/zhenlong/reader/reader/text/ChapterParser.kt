@@ -37,7 +37,13 @@ class ChapterText(val text: Spanned, val anchors: Map<String, Int>)
  * @param image 根据 src 造一个图片 span；返回 null = 这张图取不到，跳过
  */
 class ChapterParser(private val em: Int, private val image: (src: String) -> Any?) {
-    private val out = SpannableStringBuilder()
+    /**
+     * 走 DOM 时先写进普通的 StringBuilder、span 另记一张表，最后一次性建 [SpannableStringBuilder]。
+     * 不直接往 SpannableStringBuilder 里逐字 append：它每改一次字都要把已有的 span 全部过一遍，一章是平方级的
+     * （真机《情人》单章 5.7 万字：解析 1.6s）。
+     */
+    private val out = StringBuilder()
+    private val spans = SpanList()
     private val anchors = HashMap<String, Int>()
     private var listDepth = 0
     private var spaceFromNewline = false
@@ -50,15 +56,16 @@ class ChapterParser(private val em: Int, private val image: (src: String) -> Any
         val body = Jsoup.parse(ByteArrayInputStream(xhtml), null, "").body()
         walk(body)
         trimEnd()
-        if (title != null) promoteTitle(title)
-        return ChapterText(out, anchors)
+        val text = spans.applyTo(out)
+        if (title != null) promoteTitle(text, title)
+        return ChapterText(text, anchors)
     }
 
     /**
      * calibre 之类工具导出的书常把章标题写成普通段落（`<p class="calibre_4">`），只靠结构认不出来；
      * 章首第一段和目录里的标题一样，就当标题排：不缩进、居中、加粗、放大（同 h2），下面空一行，分页时不落页底。
      */
-    private fun promoteTitle(title: String) {
+    private fun promoteTitle(out: SpannableStringBuilder, title: String) {
         val first = out.indexOf('\n').let { if (it < 0) out.length else it }
         if (first == 0 || out.getSpans(0, first, HeadingSpan::class.java).isNotEmpty()) return
         val want = compact(title)
@@ -124,7 +131,7 @@ class ChapterParser(private val em: Int, private val image: (src: String) -> Any
     }
 
     private fun style(tag: String, e: Element, start: Int, end: Int) {
-        fun span(what: Any) = out.setSpan(what, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        fun span(what: Any) = spans.add(what, start, end)
         when (tag) {
             "h1", "h2", "h3", "h4", "h5", "h6" -> {
                 span(HeadingSpan())
@@ -160,7 +167,7 @@ class ChapterParser(private val em: Int, private val image: (src: String) -> Any
                 }
                 else -> {
                     if (spaceFromNewline && out.length >= 2 && out.last() == ' ' && isCjk(c) && isCjk(out[out.length - 2])) {
-                        out.delete(out.length - 1, out.length)
+                        truncate(out.length - 1)
                     }
                     spaceFromNewline = false
                     out.append(c)
@@ -173,7 +180,7 @@ class ChapterParser(private val em: Int, private val image: (src: String) -> Any
         val span = src.takeIf { it.isNotEmpty() }?.let(image) ?: return
         val start = out.length
         out.append('￼')
-        out.setSpan(span, start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        spans.add(span, start, out.length)
     }
 
     /** 开始 / 结束一个块：保证落在新的一行上，连续的空行并成一个换行。 */
@@ -182,14 +189,21 @@ class ChapterParser(private val em: Int, private val image: (src: String) -> Any
         if (out.isNotEmpty()) {
             val afterBlank = out.endsWith(BLANK)   // 标题上下撑空行的那一行：本身就是留白，不再加段距
             out.append('\n')
-            if (!afterBlank) out.setSpan(ParagraphBreak(), out.length - 1, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (!afterBlank) spans.add(ParagraphBreak(), out.length - 1, out.length)
         }
     }
 
     private fun trimEnd() {
         var n = out.length
         while (n > 0 && (out[n - 1] == ' ' || out[n - 1] == '\n')) n--
-        out.delete(n, out.length)
+        truncate(n)
+    }
+
+    /** 删掉 [n] 之后的字；span 跟着截短，截没了的丢掉（同 SpannableStringBuilder 对 EXCLUSIVE_EXCLUSIVE span 的处理）。 */
+    private fun truncate(n: Int) {
+        if (n >= out.length) return
+        out.setLength(n)
+        spans.truncate(n)
     }
 
     private fun isCjk(c: Char) = c in '⺀'..'鿿' || c in '豈'..'﫿' || c in '＀'..'￯' || c in '　'..'〿'
@@ -201,5 +215,59 @@ class ChapterParser(private val em: Int, private val image: (src: String) -> Any
             "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "ul", "ol", "li", "dl", "dt", "dd", "table", "tr", "pre", "center",
         )
         val HEADING_SIZES = floatArrayOf(1.5f, 1.3f, 1.15f, 1.05f, 1f, 1f)
+    }
+}
+
+/**
+ * 解析时记下的 span（全是 EXCLUSIVE_EXCLUSIVE，按设置的先后）。
+ * 每个 span 设置时都止于当时的文末，之后文字只会在末尾增删，所以按设置顺序排，结尾位置单调不减：
+ * 截短时只用从表尾往前看。
+ */
+private class SpanList {
+    private var what = arrayOfNulls<Any>(64)
+    private var starts = IntArray(64)
+    private var ends = IntArray(64)
+    private var size = 0
+
+    fun add(span: Any, start: Int, end: Int) {
+        if (size == what.size) {
+            what = what.copyOf(size * 2)
+            starts = starts.copyOf(size * 2)
+            ends = ends.copyOf(size * 2)
+        }
+        what[size] = span
+        starts[size] = start
+        ends[size] = end
+        size++
+    }
+
+    fun truncate(n: Int) {
+        var i = size - 1
+        var removed = false
+        while (i >= 0 && ends[i] > n) {
+            ends[i] = n
+            if (starts[i] >= n) {
+                what[i] = null
+                removed = true
+            }
+            i--
+        }
+        if (!removed) return
+        var w = i + 1
+        for (r in i + 1 until size) {
+            if (what[r] == null) continue
+            what[w] = what[r]
+            starts[w] = starts[r]
+            ends[w] = ends[r]
+            w++
+        }
+        for (r in w until size) what[r] = null
+        size = w
+    }
+
+    fun applyTo(text: CharSequence): SpannableStringBuilder {
+        val out = SpannableStringBuilder(text)
+        for (i in 0 until size) out.setSpan(what[i], starts[i], ends[i], Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        return out
     }
 }
