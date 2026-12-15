@@ -48,6 +48,21 @@ fun listUserFonts(context: Context, tree: Uri): List<UserFont> = runCatching {
 
 private val FONT_EXTENSIONS = setOf("ttf", "otf")
 
+/** 两次列出的字体是不是同一批（文件夹里加 / 删了字体才算变了）。 */
+fun sameFonts(a: List<UserFont>, b: List<UserFont>) = a.map { it.uri } == b.map { it.uri }
+
+/**
+ * 中文书还是西文书：决定用哪一个字体（[dev.zhenlong.reader.data.ReaderStyle.fontFor]）。
+ * dc:language 是中 / 日 / 韩，或书名里有汉字 / 假名就算中文书（不少中文 EPUB 的 language 缺失或误标成 en）。
+ */
+fun isCjkBook(language: String?, title: String): Boolean {
+    val lang = language?.trim()?.lowercase()?.substringBefore('-')?.substringBefore('_')
+    if (lang == "zh" || lang == "ja" || lang == "ko" || lang == "chi" || lang == "zho" || lang == "jpn" || lang == "kor") return true
+    return title.codePoints().anyMatch { Character.isIdeographic(it) || Character.UnicodeScript.of(it) in KANA }
+}
+
+private val KANA = setOf(Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA, Character.UnicodeScript.HANGUL)
+
 /**
  * 把用户字体「塞进」书的资源容器：Readium 只肯从 APK assets 或书本身给 WebView 供文件，
  * 于是让字体看起来像书里的一个文件。entries 为空，解析器看不到它；只有 WebView 按 URL 来取时才命中。

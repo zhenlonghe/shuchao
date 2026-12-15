@@ -3,24 +3,32 @@ package dev.zhenlong.reader.data
 import android.content.Context
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-/** 系统字体，或字体文件夹里的一个文件（用户 2026-12-06 去掉了衬线 / 无衬线；存着旧值的读出来是 SYSTEM）。 */
-enum class ReaderFont { SYSTEM, CUSTOM }
 /** 文字书排版，全局生效（SPEC §5.4）。除字体外都是滑块上的档位。 */
 data class ReaderStyle(
     val fontSizeStep: Int = DEFAULT_FONT_STEP,
-    val font: ReaderFont = ReaderFont.SYSTEM,
-    val customFont: String? = null,          // font == CUSTOM 时：字体文件夹里的文件名
+    /**
+     * 字体文件夹里的文件名；null = 系统字体（只作兜底，面板里不再列出，用户 2026-12-15）。
+     * 中文书 / 西文书各记一个（[fontFor]），读英文书不受中文字体影响，反之亦然。
+     */
+    val cjkFont: String? = null,
+    val latinFont: String? = null,
     val fontWeightStep: Int = 0,
     val lineHeightStep: Int = DEFAULT_LINE_STEP,
     val marginStep: Int = DEFAULT_MARGIN_STEP,
     val verticalMarginStep: Int = DEFAULT_VERTICAL_MARGIN_STEP,
+    /** 页脚的时间、页码（用户 2026-12-15：可以关掉，更沉浸）。只是不画，版心不变、不重排。 */
+    val showFooter: Boolean = true,
 ) {
+    fun fontFor(cjkBook: Boolean): String? = if (cjkBook) cjkFont else latinFont
+    fun withFont(cjkBook: Boolean, fileName: String?) = if (cjkBook) copy(cjkFont = fileName) else copy(latinFont = fileName)
+
     val fontScale: Double get() = FONT_SCALES[fontSizeStep]
     val lineHeight: Double get() = LINE_MIN + lineHeightStep * LINE_STEP_SIZE
 
@@ -79,11 +87,13 @@ class Prefs(private val context: Context) {
     private class StyleKeys(prefix: String) {
         val fontSizeStep = intPreferencesKey("${prefix}fontSizeStep")
         val fontFamily = stringPreferencesKey("${prefix}fontFamily")
-        val customFont = stringPreferencesKey("${prefix}customFont")
+        val customFont = stringPreferencesKey("${prefix}customFont")   // 中文书的字体（沿用旧键）
+        val latinFont = stringPreferencesKey("${prefix}latinFont")
         val fontWeightStep = intPreferencesKey("${prefix}fontWeightStep")
         val lineHeightStep = intPreferencesKey("${prefix}lineHeightStep")
         val hMarginStep = intPreferencesKey("${prefix}hMarginStep")
         val verticalMarginStep = intPreferencesKey("${prefix}verticalMarginStep")
+        val showFooter = booleanPreferencesKey("${prefix}showFooter")
     }
 
     private val textKeys = StyleKeys("")
@@ -103,12 +113,14 @@ class Prefs(private val context: Context) {
 
     private fun Preferences.style(k: StyleKeys, d: ReaderStyle, legacyMargin: Int? = null) = ReaderStyle(
         fontSizeStep = (this[k.fontSizeStep] ?: d.fontSizeStep).coerceIn(0, ReaderStyle.FONT_STEPS - 1),
-        font = enumOr(this[k.fontFamily], d.font),
-        customFont = this[k.customFont],
+        // 旧版存过 fontFamily = SYSTEM 时 customFont 不算数
+        cjkFont = this[k.customFont]?.takeIf { this[k.fontFamily] != "SYSTEM" },
+        latinFont = this[k.latinFont],
         fontWeightStep = (this[k.fontWeightStep] ?: d.fontWeightStep).coerceIn(0, ReaderStyle.WEIGHT_STEPS - 1),
         lineHeightStep = (this[k.lineHeightStep] ?: d.lineHeightStep).coerceIn(0, ReaderStyle.LINE_STEPS - 1),
         marginStep = (this[k.hMarginStep] ?: legacyMargin ?: d.marginStep).coerceIn(0, ReaderStyle.MARGIN_STEPS - 1),
         verticalMarginStep = (this[k.verticalMarginStep] ?: d.verticalMarginStep).coerceIn(0, ReaderStyle.VERTICAL_MARGIN_STEPS - 1),
+        showFooter = this[k.showFooter] ?: d.showFooter,
     )
 
     suspend fun setLibraryRootUri(uri: String) = context.dataStore.edit { it[libraryRootUri] = uri }
@@ -118,14 +130,13 @@ class Prefs(private val context: Context) {
     suspend fun setReaderStyle(kind: BookKind, style: ReaderStyle) = context.dataStore.edit {
         val k = if (kind == BookKind.MANGA) mangaKeys else textKeys
         it[k.fontSizeStep] = style.fontSizeStep
-        it[k.fontFamily] = style.font.name
+        it.remove(k.fontFamily)
         it[k.fontWeightStep] = style.fontWeightStep
         it[k.lineHeightStep] = style.lineHeightStep
         it[k.hMarginStep] = style.marginStep
         it[k.verticalMarginStep] = style.verticalMarginStep
-        style.customFont?.let { name -> it[k.customFont] = name } ?: it.remove(k.customFont)
+        it[k.showFooter] = style.showFooter
+        style.cjkFont?.let { name -> it[k.customFont] = name } ?: it.remove(k.customFont)
+        style.latinFont?.let { name -> it[k.latinFont] = name } ?: it.remove(k.latinFont)
     }
-
-    private inline fun <reified E : Enum<E>> enumOr(name: String?, default: E): E =
-        name?.let { n -> enumValues<E>().firstOrNull { it.name == n } } ?: default
 }

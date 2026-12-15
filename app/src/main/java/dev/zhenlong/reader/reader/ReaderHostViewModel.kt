@@ -14,7 +14,6 @@ import dev.zhenlong.reader.ReaderApp
 import dev.zhenlong.reader.data.Book
 import dev.zhenlong.reader.data.BookKind
 import dev.zhenlong.reader.data.Highlight
-import dev.zhenlong.reader.data.ReaderFont
 import dev.zhenlong.reader.data.ReaderStyle
 import dev.zhenlong.reader.reader.text.PageHint
 import dev.zhenlong.reader.reader.text.Spot
@@ -72,6 +71,10 @@ class ReaderHostViewModel(app: Application, savedState: SavedStateHandle) : Andr
     val fonts: StateFlow<List<UserFont>> = _fonts
     private val typefaces = HashMap<String, Typeface>()
 
+    /** 中文书用 [ReaderStyle.cjkFont]，西文书用 [ReaderStyle.latinFont]；开书时定。 */
+    var cjkBook = true
+        private set
+
     private var zip: ZipReader? = null
 
     init {
@@ -118,6 +121,7 @@ class ReaderHostViewModel(app: Application, savedState: SavedStateHandle) : Andr
 
             target = (book.pageIndex ?: chapterOf(book.locatorJson, manga) ?: 0).coerceIn(0, manga.pageCount - 1)
 
+            cjkBook = isCjkBook(spine.language, book.title)
             _fonts.value = reader.settings.filterNotNull().first().fontsFolderUri?.let { listUserFonts(reader, Uri.parse(it)) }.orEmpty()
             val estimator = PageEstimator(spine.documents.map { zip.entries[it]?.size ?: 0L })
             // 目录里每个文档的第一条标题：章首当标题排、页脚写章名。坏目录不影响开书
@@ -193,22 +197,22 @@ class ReaderHostViewModel(app: Application, savedState: SavedStateHandle) : Andr
         val textSize = BASE_TEXT_SP * spToPx * style.fontScale.toFloat()
         val lineHeight = style.lineHeight.toFloat()
         // 跨进程不变的指纹：字体用文件 URI；系统升级可能换字体 / 断行规则，带上系统版本；排版代码改了就改 LAYOUT_VERSION
-        val font = if (style.font == ReaderFont.CUSTOM) _fonts.value.firstOrNull { it.fileName == style.customFont }?.uri?.toString() ?: "system" else "system"
+        val font = userFont(style)?.uri?.toString() ?: "system"
         val key = listOf(LAYOUT_VERSION, Build.VERSION.INCREMENTAL, w, h, textSize, lineHeight, density, font).joinToString("|")
         engine.setParams(TextParams(w, h, textSize, lineHeight, typefaceOf(style), density, key))
     }
 
-    private fun typefaceOf(style: ReaderStyle): Typeface = when (style.font) {
-        ReaderFont.SYSTEM -> Typeface.DEFAULT
-        // 直接映射字体文件：20MB 的字体也是瞬间的事。文件不在了（被删 / 授权被撤）退回默认
-        ReaderFont.CUSTOM -> _fonts.value.firstOrNull { it.fileName == style.customFont }?.let { font ->
-            typefaces.getOrPut(font.uri.toString()) {   // 键用 URI：换了字体文件夹后同名字体不串
-                runCatching {
-                    reader.contentResolver.openFileDescriptor(font.uri, "r")!!.use { Typeface.Builder(it.fileDescriptor).build() }
-                }.getOrDefault(Typeface.DEFAULT)
-            }
-        } ?: Typeface.DEFAULT
-    }
+    /** 这本书该用的用户字体；没选 / 文件不在了（被删 / 授权被撤）= null，用系统字体。 */
+    private fun userFont(style: ReaderStyle) = style.fontFor(cjkBook)?.let { name -> _fonts.value.firstOrNull { it.fileName == name } }
+
+    // 直接映射字体文件：20MB 的字体也是瞬间的事
+    private fun typefaceOf(style: ReaderStyle): Typeface = userFont(style)?.let { font ->
+        typefaces.getOrPut(font.uri.toString()) {   // 键用 URI：换了字体文件夹后同名字体不串
+            runCatching {
+                reader.contentResolver.openFileDescriptor(font.uri, "r")!!.use { Typeface.Builder(it.fileDescriptor).build() }
+            }.getOrDefault(Typeface.DEFAULT)
+        }
+    } ?: Typeface.DEFAULT
 
     fun setTextStyle(style: ReaderStyle) {
         viewModelScope.launch { reader.prefs.setReaderStyle(BookKind.TEXT, style) }
@@ -224,6 +228,15 @@ class ReaderHostViewModel(app: Application, savedState: SavedStateHandle) : Andr
         viewModelScope.launch {
             reader.prefs.setFontsFolderUri(uri.toString())
             _fonts.value = withContext(Dispatchers.IO) { listUserFonts(reader, uri) }
+        }
+    }
+
+    /** 打开字体面板时重读字体文件夹：新放进去的字体不用重开书就能选。没变就不动（不触发重排）。 */
+    fun refreshFonts() {
+        val folder = reader.settings.value?.fontsFolderUri ?: return
+        viewModelScope.launch {
+            val fresh = withContext(Dispatchers.IO) { listUserFonts(reader, Uri.parse(folder)) }
+            if (!sameFonts(fresh, _fonts.value)) _fonts.value = fresh
         }
     }
 

@@ -73,7 +73,6 @@ import dev.zhenlong.reader.MainActivity
 import dev.zhenlong.reader.ReaderApp
 import dev.zhenlong.reader.R
 import dev.zhenlong.reader.data.BookKind
-import dev.zhenlong.reader.data.ReaderFont
 import dev.zhenlong.reader.data.ReaderStyle
 import dev.zhenlong.reader.ui.BarIcon
 import dev.zhenlong.reader.ui.BarIconInset
@@ -95,7 +94,6 @@ import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import dev.zhenlong.reader.ui.stableSystemBarsPadding
 import dev.zhenlong.reader.ui.currentTime
 import dev.zhenlong.reader.ui.minuteTick
 import dev.zhenlong.reader.ui.ScreenMargin
@@ -223,6 +221,7 @@ private fun WebReader(hostVm: ReaderHostViewModel, onBack: () -> Unit, vm: Reade
         is ReaderState.Ready -> ReaderContent(
             ready = s,
             vm = vm,
+            cjkBook = hostVm.cjkBook,
             onMode = { kind ->
                 vm.flush()
                 hostVm.setMode(kind, chapterHint = vm.lastLocator?.href?.path, progressionHint = vm.lastLocator?.locations?.progression)
@@ -248,19 +247,8 @@ private fun Immersive() {
     }
 }
 
-/** 工具条出现时露出系统状态栏（用户 2026-12-06：看电量），收起时再藏回去。 */
 @Composable
-private fun ShowStatusBar() {
-    val activity = LocalContext.current as MainActivity
-    DisposableEffect(Unit) {
-        val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-        controller.show(WindowInsetsCompat.Type.statusBars())
-        onDispose { controller.hide(WindowInsetsCompat.Type.statusBars()) }
-    }
-}
-
-@Composable
-private fun ReaderContent(ready: ReaderState.Ready, vm: ReaderViewModel, onMode: (BookKind) -> Unit, exit: () -> Unit) {
+private fun ReaderContent(ready: ReaderState.Ready, vm: ReaderViewModel, cjkBook: Boolean, onMode: (BookKind) -> Unit, exit: () -> Unit) {
     val activity = LocalContext.current as MainActivity
     val style by vm.style.collectAsStateWithLifecycle()
     var chapter by remember { mutableIntStateOf(0) }
@@ -298,7 +286,7 @@ private fun ReaderContent(ready: ReaderState.Ready, vm: ReaderViewModel, onMode:
         val fm = activity.supportFragmentManager
         fm.fragmentFactory = EpubNavigatorFactory(ready.publication).createFragmentFactory(
             initialLocator = vm.lastLocator ?: ready.initialLocator,
-            initialPreferences = style.toPreferences(fonts),
+            initialPreferences = style.toPreferences(fonts, cjkBook),
             listener = object : EpubNavigatorFragment.Listener {
                 override fun onExternalLinkActivated(url: AbsoluteUrl) {}   // 纯本地，不开浏览器
             },
@@ -354,8 +342,8 @@ private fun ReaderContent(ready: ReaderState.Ready, vm: ReaderViewModel, onMode:
     var appliedStyle by remember { mutableStateOf(style) }
     LaunchedEffect(navigator, style, fonts) {
         val nav = navigator ?: return@LaunchedEffect
-        nav.submitPreferences(style.toPreferences(fonts))
-        if (style == appliedStyle) return@LaunchedEffect
+        nav.submitPreferences(style.toPreferences(fonts, cjkBook))
+        if (style.copy(showFooter = appliedStyle.showFooter) == appliedStyle) return@LaunchedEffect   // 开关页脚不算重排
         appliedStyle = style
         ready.pages.reset()   // 重排后各章页数全变了
         delay(REFLOW_SETTLE_MS)
@@ -376,7 +364,7 @@ private fun ReaderContent(ready: ReaderState.Ready, vm: ReaderViewModel, onMode:
                 }
             },
         )
-        PageFooter(pageInfo)
+        PageFooter(pageInfo, style.showFooter)
     }
     // Readium 会先亮出章首、再滚到上次的位置：首页就位前盖一层白，墨水屏上只刷一次。
     // WebView 的画面比回调晚一两帧才上屏，所以回调到了再等一小会儿才揭开，否则页脚会比正文先出现
@@ -400,8 +388,10 @@ private fun ReaderContent(ready: ReaderState.Ready, vm: ReaderViewModel, onMode:
             onMode = onMode,
             style = style,
             fonts = fonts,
+            cjkBook = cjkBook,
             panel = c.panel,
             onPickFontsFolder = { pickFontsFolder.launchOrToast(activity, DEFAULT_FONTS_FOLDER) },
+            onRefreshFonts = vm::refreshFonts,
             onBack = exit,
             onStyle = vm::setStyle,
             onPanel = { chrome = Chrome.Bars(it.takeIf { p -> p != c.panel }) },
@@ -427,7 +417,7 @@ private fun ReaderContent(ready: ReaderState.Ready, vm: ReaderViewModel, onMode:
     }
 }
 
-private fun ReaderStyle.toPreferences(fonts: List<UserFont>) = EpubPreferences(
+private fun ReaderStyle.toPreferences(fonts: List<UserFont>, cjkBook: Boolean) = EpubPreferences(
     scroll = false,
     columnCount = ColumnCount.ONE,
     publisherStyles = false,   // 关掉才能覆盖行距
@@ -435,20 +425,22 @@ private fun ReaderStyle.toPreferences(fonts: List<UserFont>) = EpubPreferences(
     textColor = ReadiumColor(AndroidColor.BLACK),   // LIGHT 主题的字是 #121212，墨水屏上要纯黑
     backgroundColor = ReadiumColor(AndroidColor.WHITE),
     fontSize = fontScale,
-    fontFamily = when (font) {
-        ReaderFont.SYSTEM -> null   // 原版模式下 = 出版商指定的字体，没指定就是系统字体
-        // 字体文件不在了（被删 / 授权被撤）就退回出版商默认
-        ReaderFont.CUSTOM -> fonts.firstOrNull { it.fileName == customFont }?.let { FontFamily(it.family) }
-    },
+    // 没选 / 字体文件不在了（被删 / 授权被撤）= 出版商指定的字体，没指定就是系统字体
+    fontFamily = fontFor(cjkBook)?.let { name -> fonts.firstOrNull { it.fileName == name } }?.let { FontFamily(it.family) },
     lineHeight = lineHeight,
     pageMargins = pageMargins,
 )
 
 /**
- * 页脚：左时间，右全书「当前页/总页数」（用户 2026-12-06：去掉小图标、电量和百分比，电量呼出工具条时看系统状态栏）。
+ * 页脚：左时间，右全书「当前页/总页数」（用户 2026-12-06：去掉小图标、电量和百分比）。
+ * [visible] = false 时只留出位置不写字（用户 2026-12-15 的沉浸开关）：版心不动、不重排，切换只刷一次。
  */
 @Composable
-internal fun PageFooter(info: PageInfo?) {
+internal fun PageFooter(info: PageInfo?, visible: Boolean = true) {
+    if (!visible) {
+        Spacer(Modifier.fillMaxWidth().height(FooterHeight))
+        return
+    }
     val tick = minuteTick()
     Box(Modifier.fillMaxWidth().height(FooterHeight).padding(start = ScreenMargin, end = ScreenMargin, bottom = ChromeEdgeInset)) {
         Text(currentTime(tick), Modifier.align(Alignment.CenterStart), fontSize = InkType.PageChrome)
@@ -484,18 +476,19 @@ internal fun Bars(
     onMode: (BookKind) -> Unit,
     style: ReaderStyle,
     fonts: List<UserFont>,
+    cjkBook: Boolean,
     panel: Panel?,
     onPickFontsFolder: () -> Unit,
+    onRefreshFonts: () -> Unit,
     onBack: () -> Unit,
     onStyle: (ReaderStyle) -> Unit,
     onPanel: (Panel) -> Unit,
     onToc: () -> Unit,
 ) {
     val swallowTaps = Modifier.pointerInput(Unit) { detectTapGestures { } }
-    ShowStatusBar()
+    // 呼出工具条不再露出系统状态栏（用户 2026-12-15：状态栏出现得慢，顶栏和它分两次刷）
     Box(Modifier.fillMaxSize()) {
-        // 顶栏按「状态栏始终在」让开：状态栏的 inset 比它自己晚一帧到，跟着走顶栏会跳一下、墨水屏多刷一次
-        Column(Modifier.align(Alignment.TopCenter).background(Color.White).then(swallowTaps).stableSystemBarsPadding()) {
+        Column(Modifier.align(Alignment.TopCenter).background(Color.White).then(swallowTaps)) {
             Row(
                 Modifier.fillMaxWidth().height(TopBarHeight).padding(horizontal = ScreenMargin - BarIconInset),
                 verticalAlignment = Alignment.CenterVertically,
@@ -524,7 +517,11 @@ internal fun Bars(
         Column(Modifier.align(Alignment.BottomCenter).background(Color.White).then(swallowTaps)) {
             Rule()
             when (panel) {
-                Panel.TYPE -> TypePanel(mode, style, fonts, onStyle, onPickFontsFolder)
+                Panel.TYPE -> {
+                    // 每次打开字体面板重读一遍字体文件夹：新放进去的字体马上能选
+                    LaunchedEffect(Unit) { onRefreshFonts() }
+                    TypePanel(mode, style, fonts, cjkBook, onStyle, onPickFontsFolder)
+                }
                 Panel.LAYOUT -> LayoutPanel(mode, style, onStyle, onMode)
                 null -> {}
             }
@@ -581,8 +578,8 @@ private val BottomMarkGap = 6.dp
  * 粗细只有原生引擎能做（Readium 3.3.0 的 fontWeight 是空实现）。
  */
 @Composable
-private fun TypePanel(mode: BookKind, style: ReaderStyle, fonts: List<UserFont>, onStyle: (ReaderStyle) -> Unit, onPickFolder: () -> Unit) {
-    FontGrid(style, fonts, onStyle, onPickFolder)
+private fun TypePanel(mode: BookKind, style: ReaderStyle, fonts: List<UserFont>, cjkBook: Boolean, onStyle: (ReaderStyle) -> Unit, onPickFolder: () -> Unit) {
+    FontGrid(style, fonts, cjkBook, onStyle, onPickFolder)
     StepSlider(
         "字号", ReaderStyle.FONT_STEPS, style.fontSizeStep,
         less = { Text("A", fontSize = 13.sp) },
@@ -598,7 +595,7 @@ private fun TypePanel(mode: BookKind, style: ReaderStyle, fonts: List<UserFont>,
 }
 
 /**
- * 版式面板：行距 · 左右 · 上下 · 模式。两端是示意图标：紧 / 松的行、窄 / 宽的页边。漫画没有字，不出现行距。
+ * 版式面板：行距 · 左右 · 上下 · 页脚 · 模式。两端是示意图标：紧 / 松的行、窄 / 宽的页边。漫画没有字，不出现行距。
  * 模式切换几乎不用（用户 2026-12-09：从顶栏右侧收进这里），放在最后一行。
  */
 @Composable
@@ -620,7 +617,22 @@ private fun LayoutPanel(mode: BookKind, style: ReaderStyle, onStyle: (ReaderStyl
         less = { SliderIcon(R.drawable.ic_margin_v_narrow) },
         more = { SliderIcon(R.drawable.ic_margin_v_wide) },
     ) { onStyle(style.copy(verticalMarginStep = it)) }
+    if (mode != BookKind.MANGA) FooterRow(style, onStyle)   // 漫画本来就没有页脚
     ModeRow(mode, onMode)
+}
+
+/** 页脚（时间、页码）显示 / 隐藏，和模式那一行同样三格对齐，第三格空着。 */
+@Composable
+private fun FooterRow(style: ReaderStyle, onStyle: (ReaderStyle) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().height(PanelRowHeight).padding(start = ScreenMargin, end = ScreenMargin),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PanelLabel("页脚")
+        ModeButton("显示", style.showFooter) { onStyle(style.copy(showFooter = true)) }
+        ModeButton("隐藏", !style.showFooter) { onStyle(style.copy(showFooter = false)) }
+        Spacer(Modifier.weight(1f))
+    }
 }
 
 /** 当前模式加下划线。文字 = 原生排版（快）；原版 = Readium / WebView，还原出版商的版式（慢）；漫画 = 整页图。 */
@@ -650,25 +662,30 @@ private class FontChoice(val label: String, val family: ComposeFontFamily?, val 
 
 /**
  * 字体方块（用户 2026-11-03 参考微信读书；12-06 并进字体面板）：三列，每块用那个字体本身写出它的名字（name 表里的家族名，见 [FontNames]）。
- * 「系统字体」在前，字体文件夹里的随后，末块用来授权 / 更换字体文件夹。两行放不下就整屏分页（上下滑），右边距里是和书架同款的滚动提示条。
+ * 只列字体文件夹里的字体（用户 2026-12-15：系统字体不占格子，只在没选 / 文件不在时兜底）；中文书、西文书各记各的（[ReaderStyle.fontFor]），
+ * 上面一行小字说明这是哪一种书的字体，右边「更换文件夹」是低频操作，只占一个小文字按钮。文件夹还没选时整块只有一个「选择字体文件夹…」。
+ * 两行放不下就整屏分页（上下滑），右边距里是和书架同款的滚动提示条。
  * 选中的那块描黑粗边，其余 #999 细边（不铺灰底：彩膜上浅灰底就是白）。字体名和 Typeface 在 IO 线程按屏读，读好之前先用文件名、默认字体。
  */
 @Composable
-private fun FontGrid(style: ReaderStyle, fonts: List<UserFont>, onStyle: (ReaderStyle) -> Unit, onPickFolder: () -> Unit) {
+private fun FontGrid(style: ReaderStyle, fonts: List<UserFont>, cjkBook: Boolean, onStyle: (ReaderStyle) -> Unit, onPickFolder: () -> Unit) {
     val context = LocalContext.current
     val perPage = FONT_ROWS * FONT_COLUMNS
-    val count = 1 + fonts.size + 1
-    val pageCount = (count + perPage - 1) / perPage
-    val selectedIndex = when (style.font) {
-        ReaderFont.SYSTEM -> 0
-        ReaderFont.CUSTOM -> fonts.indexOfFirst { it.fileName == style.customFont }.takeIf { it >= 0 }?.plus(1) ?: 0
+    val chosen = style.fontFor(cjkBook)
+    val choices = if (fonts.isEmpty()) {
+        listOf(FontChoice("选择字体文件夹…", null, false, hint = true, onPick = onPickFolder))
+    } else {
+        emptyList()
     }
+    val count = if (fonts.isEmpty()) 1 else fonts.size
+    val pageCount = (count + perPage - 1) / perPage
+    val selectedIndex = fonts.indexOfFirst { it.fileName == chosen }.coerceAtLeast(0)
     var page by remember { mutableIntStateOf(selectedIndex / perPage) }
     val current = page.coerceIn(0, pageCount - 1)
     val turn = { delta: Int -> page = (current + delta).coerceIn(0, pageCount - 1) }
 
     // 这一屏的用户字体：名字 + Typeface。一次读完一屏再换上，只多刷一次
-    val pageFonts = fonts.drop((current * perPage - 1).coerceAtLeast(0)).take(perPage)
+    val pageFonts = fonts.drop(current * perPage).take(perPage)
     val loaded by produceState<Map<String, Pair<String, ComposeFontFamily?>>>(emptyMap(), pageFonts) {
         value = withContext(Dispatchers.IO) {
             pageFonts.associate { f ->
@@ -676,20 +693,32 @@ private fun FontGrid(style: ReaderStyle, fonts: List<UserFont>, onStyle: (Reader
             }
         }
     }
-    val choices = listOf(
-        // 字体文件不在了（被删 / 授权被撤）时实际用的是系统字体，选中框也落在这块
-        FontChoice("系统字体", ComposeFontFamily.Default, selectedIndex == 0) { onStyle(style.copy(font = ReaderFont.SYSTEM, customFont = null)) },
-    ) + fonts.map { f ->
-        val info = loaded[f.fileName]
-        FontChoice(info?.first ?: FontNames.of(f), info?.second, style.font == ReaderFont.CUSTOM && style.customFont == f.fileName) {
-            onStyle(style.copy(font = ReaderFont.CUSTOM, customFont = f.fileName))
+    val tiles = choices.ifEmpty {
+        fonts.map { f ->
+            val info = loaded[f.fileName]
+            FontChoice(info?.first ?: FontNames.of(f), info?.second, f.fileName == chosen) { onStyle(style.withFont(cjkBook, f.fileName)) }
         }
-    } + FontChoice(if (fonts.isEmpty()) "选择字体文件夹…" else "更换字体文件夹…", null, false, hint = true, onPick = onPickFolder)
+    }
 
+    if (fonts.isNotEmpty()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = ScreenMargin, end = ScreenMargin - BarIconInset, top = FontTileGap),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(if (cjkBook) "中文书字体" else "西文书字体", Modifier.weight(1f), fontSize = InkType.Caption, color = SecondaryInk, maxLines = 1)
+            Text(
+                "更换文件夹",
+                Modifier.clickable(onClick = onPickFolder).padding(horizontal = BarIconInset, vertical = 6.dp),
+                fontSize = InkType.Caption,
+                color = SecondaryInk,
+                maxLines = 1,
+            )
+        }
+    }
     Box(Modifier.fillMaxWidth()) {
         Column(
             Modifier.fillMaxWidth().verticalPageSwipe(current, pageCount) { turn(it) }
-                .padding(start = ScreenMargin, end = ScreenMargin, top = FontTileGap * 2, bottom = FontTileGap),
+                .padding(start = ScreenMargin, end = ScreenMargin, top = if (fonts.isEmpty()) FontTileGap * 2 else 0.dp, bottom = FontTileGap),
             verticalArrangement = Arrangement.spacedBy(FontTileGap),
         ) {
             // 行数固定：翻到不满的一页时面板高度不跳
@@ -697,7 +726,7 @@ private fun FontGrid(style: ReaderStyle, fonts: List<UserFont>, onStyle: (Reader
             for (r in 0 until rows) {
                 Row(horizontalArrangement = Arrangement.spacedBy(FontTileGap)) {
                     for (c in 0 until FONT_COLUMNS) {
-                        val choice = choices.getOrNull(current * perPage + r * FONT_COLUMNS + c)
+                        val choice = tiles.getOrNull(current * perPage + r * FONT_COLUMNS + c)
                         Box(Modifier.weight(1f).height(FontTileHeight)) { if (choice != null) FontTile(choice) }
                     }
                 }
@@ -706,7 +735,7 @@ private fun FontGrid(style: ReaderStyle, fonts: List<UserFont>, onStyle: (Reader
         if (pageCount > 1) {
             PageScrollbar(
                 current, pageCount,
-                Modifier.align(Alignment.TopEnd).padding(top = FontTileGap * 2).width(ScreenMargin).height(FontTileHeight * FONT_ROWS + FontTileGap * (FONT_ROWS - 1)),
+                Modifier.align(Alignment.TopEnd).width(ScreenMargin).height(FontTileHeight * FONT_ROWS + FontTileGap * (FONT_ROWS - 1)),
             ) { turn(it) }
         }
     }

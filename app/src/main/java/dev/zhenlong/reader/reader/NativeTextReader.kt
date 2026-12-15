@@ -309,7 +309,7 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
                 p?.let { drawIntoCanvas { c -> it.layout.draw(c.nativeCanvas, it.page, style.emboldenEm) } }
             }
         }
-        PageFooter(page?.let { PageInfo(it.bookPage, it.bookPages) })
+        PageFooter(page?.let { PageInfo(it.bookPage, it.bookPages) }, style.showFooter)
     }
 
     if (shownLookup != null) {
@@ -351,7 +351,9 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
             onMode = { vm.setMode(it) },
             style = style,
             fonts = fonts,
+            cjkBook = vm.cjkBook,
             panel = c.panel,
+            onRefreshFonts = vm::refreshFonts,
             onPickFontsFolder = {
                 pickFontsFolder.launchOrToast(activity, DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Fonts"))
             },

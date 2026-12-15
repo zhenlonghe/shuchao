@@ -86,8 +86,15 @@ class ReaderViewModel(app: Application, savedState: SavedStateHandle) : AndroidV
 
     private fun loadFonts(folderUri: String?) {
         val fonts = folderUri?.let { listUserFonts(reader, Uri.parse(it)) }.orEmpty()
+        if (sameFonts(fonts, _fonts.value) && _fonts.value.isNotEmpty()) return   // 没变就不动：列表一变要重建渲染器
         fontContainer.fonts = fonts
         _fonts.value = fonts
+    }
+
+    /** 打开字体面板时重读字体文件夹（新放进去的字体）。 */
+    fun refreshFonts() {
+        val folder = reader.settings.value?.fontsFolderUri ?: return
+        viewModelScope.launch(Dispatchers.IO) { loadFonts(folder) }
     }
 
     /** 用户在字体面板里选了字体文件夹（SAF 授权，一次即可）。 */
