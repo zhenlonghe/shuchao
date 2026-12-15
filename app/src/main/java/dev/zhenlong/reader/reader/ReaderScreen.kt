@@ -412,6 +412,14 @@ private fun ReaderContent(ready: ReaderState.Ready, vm: ReaderViewModel, cjkBook
                     chrome = Chrome.Hidden
                     navigator?.go(link, animated = false)
                 },
+                progress = pageInfo,
+                onSeek = { p ->
+                    chrome = Chrome.Hidden
+                    val s = ready.pages.seek(p) ?: return@TocScreen
+                    val link = ready.publication.readingOrder.getOrNull(s.chapter) ?: return@TocScreen
+                    val locator = ready.publication.locatorFromLink(link)?.copyWithLocations(progression = s.fraction) ?: return@TocScreen
+                    navigator?.go(locator, animated = false)
+                },
             )
         }
     }

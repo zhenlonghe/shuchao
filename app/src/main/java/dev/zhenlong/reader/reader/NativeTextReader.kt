@@ -394,6 +394,11 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
                     chrome = Chrome.Hidden
                     ready.text.go(item.chapter, Spot.Offset(item.highlight.startOffset))
                 },
+                progress = page?.let { PageInfo(it.bookPage, it.bookPages) },
+                onSeek = { p ->
+                    chrome = Chrome.Hidden
+                    ready.text.seek(p)
+                },
             )
         }
     }

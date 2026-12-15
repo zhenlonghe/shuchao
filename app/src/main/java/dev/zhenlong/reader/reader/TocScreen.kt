@@ -1,5 +1,21 @@
 package dev.zhenlong.reader.reader
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
+import dev.zhenlong.reader.ui.EdgeGray
+import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -53,6 +69,8 @@ private val HighlightRowPadding = 10.dp
 private val ListTopGap = 8.dp   // 顶栏和第一行之间多一点，列表自成一组
 private val ListBottomGap = 8.dp
 private val Indent = 20.dp
+private val SeekBarHeight = 56.dp
+private val SeekThumbRadius = 9.dp
 
 /** 划线列表里的一条：[chapter] 是阅读顺序里的章节序号（排序、跳转用）。 */
 internal class HighlightEntry(val highlight: Highlight, val chapter: Int, val chapterTitle: String?)
@@ -60,6 +78,7 @@ internal class HighlightEntry(val highlight: Highlight, val chapter: Int, val ch
 /**
  * 目录：纯文本、缩进表示层级、整屏分页。[highlights] 不为 null 时（原生文字模式）顶上多一个「划线」页签，
  * 按书中顺序列出摘录，点了跳过去。[current] 是当前读到的那一项（[currentTocIndex]）：打开时翻到它所在的那一屏，字加粗。
+ * 目录页签底下是全书进度条（[progress] 不为 null 时）：拖到第几页、松手跳过去——没有目录的书（《老人与海》）靠它快速翻。
  */
 @Composable
 internal fun TocScreen(
@@ -69,6 +88,8 @@ internal fun TocScreen(
     current: Int = -1,
     highlights: List<HighlightEntry>? = null,
     onPickHighlight: (HighlightEntry) -> Unit = {},
+    progress: PageInfo? = null,
+    onSeek: (Int) -> Unit = {},
 ) {
     var showHighlights by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(Color.White)) {
@@ -83,27 +104,87 @@ internal fun TocScreen(
             HighlightList(highlights, onPickHighlight)
             return@Column
         }
-        if (entries == null) return@Column   // 还在解析
-        if (entries.isEmpty()) {
-            Empty("这本书没有目录")
-            return@Column
+        Box(Modifier.weight(1f)) { TocList(entries, current, onPick) }
+        if (progress != null && progress.pages > 1) PageSeekBar(progress, onSeek)
+    }
+}
+
+@Composable
+private fun TocList(entries: List<TocEntry>?, current: Int, onPick: (Link) -> Unit) {
+    if (entries == null) return   // 还在解析
+    if (entries.isEmpty()) {
+        Empty("这本书没有目录")
+        return
+    }
+    PagedList(entries.size, RowHeight, initialIndex = current) { i, height ->
+        val entry = entries[i]
+        Box(
+            Modifier.fillMaxWidth().height(height).clickable { onPick(entry.link) }
+                .padding(start = ScreenMargin + Indent * entry.depth, end = ScreenMargin),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Text(
+                entry.link.title.orEmpty(),
+                fontSize = 17.sp,
+                fontWeight = if (i == current) FontWeight.Bold else null,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
-        PagedList(entries.size, RowHeight, initialIndex = current) { i, height ->
-            val entry = entries[i]
-            Box(
-                Modifier.fillMaxWidth().height(height).clickable { onPick(entry.link) }
-                    .padding(start = ScreenMargin + Indent * entry.depth, end = ScreenMargin),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Text(
-                    entry.link.title.orEmpty(),
-                    fontSize = 17.sp,
-                    fontWeight = if (i == current) FontWeight.Bold else null,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+    }
+}
+
+/**
+ * 全书进度条：细轨 + 已读段粗黑 + 圆钮（同版式面板的滑块），右边写「页/总页」。拖动时只改滑块和页码（局刷），
+ * 松手才跳；点轨道上任一处也算。页码是估算的（[PageEstimator]），落点可能差几页。
+ */
+@Composable
+private fun PageSeekBar(progress: PageInfo, onSeek: (Int) -> Unit) {
+    var dragging by remember { mutableStateOf<Int?>(null) }
+    val shown = dragging ?: progress.page
+    val pages = progress.pages
+    val latestOnSeek by rememberUpdatedState(onSeek)
+    Row(
+        Modifier.fillMaxWidth().height(SeekBarHeight).padding(start = ScreenMargin - SeekThumbRadius, end = ScreenMargin),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Canvas(
+            Modifier.weight(1f).fillMaxHeight()
+                .semantics {
+                    contentDescription = "全书进度"
+                    stateDescription = "第 $shown 页，共 $pages 页"
+                    progressBarRangeInfo = ProgressBarRangeInfo(shown.toFloat(), 1f..pages.toFloat())
+                    setProgress { target -> latestOnSeek(target.roundToInt().coerceIn(1, pages)); true }
+                }
+                .pointerInput(pages) {
+                    val inset = SeekThumbRadius.toPx()
+                    fun pageAt(x: Float) = (1 + ((x - inset) / (size.width - inset * 2)) * (pages - 1)).roundToInt().coerceIn(1, pages)
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        var page = pageAt(down.position.x)
+                        dragging = page
+                        drag(down.id) { change ->
+                            page = pageAt(change.position.x)
+                            dragging = page
+                            change.consume()
+                        }
+                        dragging = null
+                        latestOnSeek(page)
+                    }
+                },
+        ) {
+            val inset = SeekThumbRadius.toPx()
+            val y = size.height / 2
+            val x = inset + (size.width - inset * 2) * (shown - 1) / (pages - 1)
+            drawLine(EdgeGray, Offset(inset, y), Offset(size.width - inset, y), strokeWidth = 1f)
+            drawLine(Color.Black, Offset(inset, y), Offset(x, y), strokeWidth = 2.dp.toPx())
+            drawCircle(Color.Black, inset, Offset(x, y))
         }
+        // 位数按总页数留宽，拖动时数字变短不让轨道伸缩
+        Text(
+            "$shown/$pages", Modifier.padding(start = 12.dp).widthIn(min = with(LocalDensity.current) { (InkType.Caption * ("$pages".length * 2 + 1) * 0.6f).toDp() }),
+            fontSize = InkType.Caption, textAlign = TextAlign.End,
+        )
     }
 }
 

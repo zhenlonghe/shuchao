@@ -225,6 +225,11 @@ internal fun MangaReader(ready: HostState.Ready, vm: ReaderHostViewModel, onBack
                     chrome = Chrome.Hidden
                     link.url().removeFragment().path?.let { ready.manga.indexOf(it) }?.let(vm::go)
                 },
+                progress = page?.let { PageInfo(it.index + 1, ready.manga.pageCount) },
+                onSeek = { p ->
+                    chrome = Chrome.Hidden
+                    vm.go(p - 1)
+                },
             )
         }
     }

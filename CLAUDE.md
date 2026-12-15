@@ -269,6 +269,8 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
 - 试过启动后预热 WebView：首次开书快 0.4s，但书架常驻内存 39MB → 114MB（逼近 §9 的 120MB），已撤
 - **目录页**（用户 2026-11-03）：17sp、行高 42dp 起（一屏放几行定了之后余量均分，列表铺到页脚）。打开时翻到当前读到的那一项所在的屏、那一项加粗
   （`currentTocIndex`：位置 ≤ 当前页首的最后一项；原生文字模式用当前章的锚点偏移精确到节，原版 / 漫画只到章，同章多项取第一项）
+  底部是**全书进度条**（用户 2026-12-15，没目录的书如《老人与海》靠它快速翻；`TocScreen.PageSeekBar`，只在「目录」页签）：拖动只改滑块和「页/总页」，松手跳过去、关目录。
+  页号 → 位置是 `PageEstimator.seek`（`locate` 的反函数，有单测）：排好的章按真实分页，没排过的按章内字数比例（`Spot.Progression`）；漫画精确到页；原版用 Readium locator 的 progression。总页数是估算，落点可能差几页
 - 测试用长文本书：`reader-test/LongText.epub`（搜 `longtext`），14 章 + 嵌套目录
 
 ### 书架（M1）

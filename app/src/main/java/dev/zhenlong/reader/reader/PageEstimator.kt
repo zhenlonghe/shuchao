@@ -19,9 +19,8 @@ class PageEstimator(private val chapterBytes: List<Long>) {
         if (chapter in measured.indices && pages > 0) measured[chapter] = pages
     }
 
-    /** @return (全书当前页, 全书总页数)，都从 1 起；还没有任何章节量过时返回 null。 */
-    fun locate(chapter: Int, pageInChapter: Int): Pair<Int, Int>? {
-        if (chapter !in measured.indices) return null
+    /** 各章页数（量过的用真值，其余按字节估）；还没有任何章节量过时 null。 */
+    private fun chapterPages(): IntArray? {
         var knownPages = 0
         var knownBytes = 0L
         for (i in measured.indices) measured[i]?.let {
@@ -30,15 +29,30 @@ class PageEstimator(private val chapterBytes: List<Long>) {
         }
         if (knownPages == 0) return null
         val pagesPerByte = if (knownBytes > 0) knownPages.toDouble() / knownBytes else 0.0
-        fun pagesOf(i: Int) = measured[i] ?: (chapterBytes[i] * pagesPerByte).roundToInt().coerceAtLeast(1)
+        return IntArray(measured.size) { i -> measured[i] ?: (chapterBytes[i] * pagesPerByte).roundToInt().coerceAtLeast(1) }
+    }
 
-        var before = 0
-        var total = 0
-        for (i in measured.indices) {
-            val pages = pagesOf(i)
-            if (i < chapter) before += pages
-            total += pages
+    /** @return (全书当前页, 全书总页数)，都从 1 起；还没有任何章节量过时返回 null。 */
+    fun locate(chapter: Int, pageInChapter: Int): Pair<Int, Int>? {
+        if (chapter !in measured.indices) return null
+        val pages = chapterPages() ?: return null
+        val before = (0 until chapter).sumOf { pages[it] }
+        return (before + pageInChapter.coerceIn(1, pages[chapter])) to pages.sum()
+    }
+
+    /** [locate] 反过来：全书第 [bookPage] 页（从 1 起）落在哪一章、章内第几页（从 0 起）、这章共几页。 */
+    fun seek(bookPage: Int): Seek? {
+        val pages = chapterPages() ?: return null
+        var left = bookPage.coerceIn(1, pages.sum()) - 1
+        for (i in pages.indices) {
+            if (left < pages[i]) return Seek(i, left, pages[i])
+            left -= pages[i]
         }
-        return (before + pageInChapter.coerceIn(1, pagesOf(chapter))) to total
+        return Seek(pages.lastIndex, pages.last() - 1, pages.last())
+    }
+
+    data class Seek(val chapter: Int, val page: Int, val pages: Int) {
+        /** 章内进度（页首），没量过的章用它按字数比例定位 */
+        val fraction: Double get() = page.toDouble() / pages
     }
 }

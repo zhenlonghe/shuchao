@@ -126,6 +126,13 @@ class TextEngine(
         load()
     }
 
+    /** 跳到全书第 [bookPage] 页（目录页的进度条）。排好的章按真实分页跳，没排过的按章内字数比例。 */
+    fun seek(bookPage: Int) {
+        val s = estimator.seek(bookPage) ?: return
+        val layout = layouts[s.chapter]?.takeIf { it.complete && s.page in it.pages }
+        go(s.chapter, layout?.let { Spot.Offset(it.startOffset(s.page)) } ?: Spot.Progression(s.fraction))
+    }
+
     /** 点了正文里的链接。书内的就跳过去（记住来处），书外的不理。@return 是否处理了 */
     fun follow(link: LinkSpan): Boolean {
         val now = _page.value ?: return false
