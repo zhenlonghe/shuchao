@@ -1,11 +1,16 @@
 package dev.zhenlong.reader.reader.text
 
 import android.graphics.Typeface
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.text.Layout
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.AlignmentSpan
+import android.text.TextPaint
 import android.text.style.LeadingMarginSpan
+import android.text.style.MetricAffectingSpan
+import android.text.style.ReplacementSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
 import android.text.style.SubscriptSpan
@@ -16,6 +21,7 @@ import java.io.ByteArrayInputStream
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
+import kotlin.math.roundToInt
 
 /** 标记：这段是标题（分页时不让标题孤零零落在页底）。 */
 class HeadingSpan
@@ -26,17 +32,70 @@ class ParagraphBreak
 /** 标记：可点的链接。href 是原文里的相对地址。 */
 class LinkSpan(val href: String)
 
-/** 一章排版前的内容：带样式的文字 + 锚点位置（目录 / 脚注跳转用）。 */
-class ChapterText(val text: Spanned, val anchors: Map<String, Int>)
+/**
+ * 按中文排的一串字（[Typography.cjkRuns]：汉字、中文标点，和中文语境里的引号 / 破折号 / 省略号）。
+ * - [face]：系统字体时换成中文字体画。汉字本来就是从这个字体回退来的、字形不变；变的是「“”——……」——
+ *   默认字体（Roboto）里它们是窄的西文字形。一整串用同一个字体，相邻标点才能在同一次 shaping 里挤压（`chws`，clreq 的标点挤压）。
+ *   自选字体 = null，用它自己的。
+ * - 两端对齐的字距：[ChapterLayout] 画某一行时临时设 [spacing]，只加在中文字上，西文词内不加字距。
+ *   StaticLayout 断行量宽走 updateMeasureState，不受影响；只有主线程上的 TextLine（画、点按定位）走 updateDrawState。
+ */
+class CjkRun(face: Typeface?) : MetricAffectingSpan() {
+    /** 按 Typeface 的 style（0–3）预先建好，免得每量一段都 create。 */
+    private val faces = face?.let { f -> Array(4) { Typeface.create(f, it) } }
+
+    override fun updateMeasureState(tp: TextPaint) = apply(tp)
+
+    override fun updateDrawState(tp: TextPaint) {
+        apply(tp)
+        if (spacing != 0f) tp.letterSpacing = spacing / tp.textSize
+    }
+
+    private fun apply(tp: TextPaint) {
+        if (faces != null) tp.typeface = faces[(tp.typeface?.style ?: Typeface.NORMAL) and 3]
+    }
+
+    companion object {
+        /** 正在画的这一行每个中文字加的字距（px）。只在主线程、画一行的期间不为 0。 */
+        @JvmStatic
+        var spacing = 0f
+    }
+}
+
+/**
+ * 中西文间距（[Typography.autospace]）：挨着西文字母 / 数字的那个汉字，在西文那一侧多占 [before] / [after] px 空白。
+ * 不插字符（划线、进度按字符偏移记），所以是挂在汉字上的 ReplacementSpan：量宽时把空白算进去、画的时候字挪过去。
+ * 落在行首 / 行尾的那半格，[ChapterLayout] 的对齐方案会扣掉（clreq：行首行尾不留）。
+ */
+class HanGap(val before: Float, val after: Float) : ReplacementSpan() {
+    override fun getSize(paint: Paint, text: CharSequence, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+        if (fm != null) paint.getFontMetricsInt(fm)
+        // TextLine 画的时候画笔上可能带着两端对齐的字距（[CjkRun.spacing]），measureText 会算进去
+        return (paint.measureText(text, start, end) + before + after).roundToInt()
+    }
+
+    override fun draw(canvas: Canvas, text: CharSequence, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {
+        canvas.drawText(text, start, end, x + before, y.toFloat(), paint)
+    }
+}
+
+/**
+ * 一章排版前的内容：带样式的文字 + 锚点位置（目录 / 脚注跳转用）。
+ * [cjk]：这一章以中文为主（决定画笔的语言：中文书的西文不断字，西文书按书的语言断字）。
+ */
+class ChapterText(val text: Spanned, val anchors: Map<String, Int>, val cjk: Boolean = Typography.isCjkText(text))
 
 /**
  * XHTML → 带 span 的文字。只认结构（标题、段落、强调、列表、引用、图片、链接），
  * **不认出版商的 CSS**：换来的是不经 WebView、开书和翻页快一个量级。版式复杂的书可以切到「原版」（Readium）。
  *
+ * 段首缩进：中文段两字（clreq）；西文段一个 em，标题后 / 章首第一段齐头不缩（Bringhurst 2.3.1–2.3.2）。
+ *
  * @param em 正文一个字的宽度（px），缩进用
+ * @param cjkFace 中文串用的字体（见 [CjkRun]）；null = 用正文字体自己的
  * @param image 根据 src 造一个图片 span；返回 null = 这张图取不到，跳过
  */
-class ChapterParser(private val em: Int, private val image: (src: String) -> Any?) {
+class ChapterParser(private val em: Int, private val cjkFace: Typeface? = null, private val image: (src: String) -> Any?) {
     /**
      * 走 DOM 时先写进普通的 StringBuilder、span 另记一张表，最后一次性建 [SpannableStringBuilder]。
      * 不直接往 SpannableStringBuilder 里逐字 append：它每改一次字都要把已有的 span 全部过一遍，一章是平方级的
@@ -47,6 +106,8 @@ class ChapterParser(private val em: Int, private val image: (src: String) -> Any
     private val anchors = HashMap<String, Int>()
     private var listDepth = 0
     private var spaceFromNewline = false
+    /** 还没有正文段落（章首），或者上一个有字的块是标题：西文段落不缩进。 */
+    private var afterHeading = true
 
     /**
      * 传字节而不是字符串：编码交给 jsoup 从 BOM / XML 声明 / meta 里认。
@@ -56,6 +117,8 @@ class ChapterParser(private val em: Int, private val image: (src: String) -> Any
         val body = Jsoup.parse(ByteArrayInputStream(xhtml), null, "").body()
         walk(body)
         trimEnd()
+        Typography.cjkRuns(out) { start, end -> spans.add(CjkRun(cjkFace), start, end) }
+        autospace()
         val text = spans.applyTo(out)
         if (title != null) promoteTitle(text, title)
         return ChapterText(text, anchors)
@@ -87,7 +150,43 @@ class ChapterParser(private val em: Int, private val image: (src: String) -> Any
             out.insert(end, gap)
             // anchors 是整数偏移、不随插入移动：标题之后的锚点（脚注、书内目录）要一起往后挪，否则跳转会早两个字、可能落到上一页
             anchors.replaceAll { _, at -> if (at >= end) at + gap.length else at }
+            // 标题后的第一段：西文齐头（同 [afterHeading]）
+            val next = end + gap.length + 1
+            if (next < out.length) {
+                val nextEnd = out.indexOf('\n', next).let { if (it < 0) out.length else it }
+                if (!Typography.isCjkText(out, next, nextEnd)) {
+                    out.getSpans(next, next, LeadingMarginSpan.Standard::class.java)
+                        .filter { out.getSpanStart(it) == next && it.getLeadingMargin(false) == 0 }
+                        .forEach(out::removeSpan)
+                }
+            }
         }
+    }
+
+    /** 中西文间距（[HanGap]）。上下标（脚注号）贴着字，不加。 */
+    private fun autospace() {
+        val gap = em * AUTOSPACE_EM
+        val scripts = spans.ranges { it is SuperscriptSpan || it is SubscriptSpan }
+        fun inScript(i: Int) = scripts.any { i in it }
+        var at = -1
+        var side = 0
+        fun flush() {
+            if (at < 0) return
+            val end = at + Character.charCount(Character.codePointAt(out, at))
+            spans.add(HanGap(if (side and 1 != 0) gap else 0f, if (side and 2 != 0) gap else 0f), at, end)
+        }
+        // 回调按位置从前往后来，同一个字最多前后各一次（先「前」后「后」）
+        Typography.autospace(out) { i, before ->
+            val western = if (before) i - 1 else i + Character.charCount(Character.codePointAt(out, i))
+            if (inScript(western)) return@autospace
+            if (i != at) {
+                flush()
+                at = i
+                side = 0
+            }
+            side = side or if (before) 1 else 2
+        }
+        flush()
     }
 
     private fun compact(s: String) = s.filterNot { it.isWhitespace() || it == '\u3000' || it == '\u200B' }
@@ -126,6 +225,9 @@ class ChapterParser(private val em: Int, private val image: (src: String) -> Any
         val end = out.length
         if (end > start) style(tag, e, start, end)
         if (isHeading && end > start) out.append("\n$BLANK")
+        if (end > start) {
+            if (isHeading) afterHeading = true else if (tag in TEXT_BLOCKS) afterHeading = false
+        }
         if (isBlock) block()
         if (tag == "td" || tag == "th") out.append("  ")
     }
@@ -139,7 +241,12 @@ class ChapterParser(private val em: Int, private val image: (src: String) -> Any
                 span(RelativeSizeSpan(HEADING_SIZES[tag[1] - '1']))
                 if (tag <= "h2") span(AlignmentSpan.Standard(Layout.Alignment.ALIGN_CENTER))
             }
-            "p" -> if (listDepth == 0) span(LeadingMarginSpan.Standard(em * 2, 0))   // 首行缩进两字
+            "p" -> if (listDepth == 0) {
+                when {
+                    Typography.isCjkText(out, start, end) -> span(LeadingMarginSpan.Standard(em * 2, 0))   // 中文：首行缩进两字
+                    !afterHeading -> span(LeadingMarginSpan.Standard(em, 0))                               // 西文：一个 em
+                }
+            }
             "blockquote" -> span(LeadingMarginSpan.Standard(em * 2))
             "li" -> span(LeadingMarginSpan.Standard(em * (listDepth - 1).coerceAtLeast(0), em * listDepth))
             "b", "strong" -> span(StyleSpan(Typeface.BOLD))
@@ -215,6 +322,10 @@ class ChapterParser(private val em: Int, private val image: (src: String) -> Any
             "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "ul", "ol", "li", "dl", "dt", "dd", "table", "tr", "pre", "center",
         )
         val HEADING_SIZES = floatArrayOf(1.5f, 1.3f, 1.15f, 1.05f, 1f, 1f)
+        /** 中西文间距：四分之一个汉字宽（clreq） */
+        const val AUTOSPACE_EM = 0.25f
+        /** 有字的这些块之后，下一个西文段落照常缩进（容器 div / section 不算：标题和正文常各包一层）。 */
+        val TEXT_BLOCKS = setOf("p", "blockquote", "li", "pre", "td", "dd", "dt")
     }
 }
 
@@ -264,6 +375,9 @@ private class SpanList {
         for (r in w until size) what[r] = null
         size = w
     }
+
+    /** 某类 span 覆盖的区间。 */
+    fun ranges(type: (Any) -> Boolean): List<IntRange> = (0 until size).filter { type(what[it]!!) }.map { starts[it] until ends[it] }
 
     fun applyTo(text: CharSequence): SpannableStringBuilder {
         val out = SpannableStringBuilder(text)

@@ -118,7 +118,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
   → `TextEngine`（单循环朝最新目标干活；章内翻页同步换页号，跨章才排版，所以下一章提前排好；最多留 3 章；图片在翻到前解码）
   → `NativeTextReader`（Compose Canvas 直接画）
 - **段距**（用户 2026-11-06）= 行间空白（行高 − 字号）× 1.5，随行距滑块等比变：`ChapterParser.block()` 给块结尾的换行挂 `ParagraphBreak`（`<br>` 不挂），
-  `ChapterLayout` 用一个 `LineHeightSpan`（`ParagraphGap`）给段末行加行底；标题上下的零宽空行、有大图的行（图贴行底画）不加；
+  `ChapterLayout` 用一个 `LineHeightSpan`（`LineMetrics`）给段末行加行底；标题上下的零宽空行、有大图的行（图贴行底画）不加；
   分页 / `topInset` 用 `contentBottom()`（行底减段距），段尾那截空白不算内容。只改 span、不改字符，划线 / 进度偏移不受影响
 - 细节：行距滑块是 CSS 含义（字号 × 倍数），StaticLayout 的倍数乘的是字体自然行高，要换算；源码里两个汉字间的**换行**不产生空格（真空格保留）；
   段首全角空格去掉、统一用两字缩进；每章一支自己的 TextPaint（后台排版和主线程绘制并发）；自定义字体用 `Typeface.Builder(fd)` 直接映射，22MB 也不慢
@@ -141,10 +141,26 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
   `Typeface.create(weight)` 只能给假粗体、不能分档）；描边不改字距，所以画的时候才设、**不重排**、不进 `TextParams`。
   「原版」模式不做：Readium 3.3.0 的 `EpubPreferences.fontWeight` 是空实现（`UserProperties` 不输出 `--USER__fontWeight`，自带 ReadiumCSS 也没规则），
   要做只能靠覆盖 assets 里的 ReadiumCSS-after.css + 每章注入 JS，会多刷一次屏，不值；原版模式的工具条不显示「粗细」
-- **西文两端对齐的坐标**（2026-12-10）：API 34 的 `getPrimaryHorizontal` / `getOffsetForHorizontal` 不算 INTER_WORD 拉宽的空格
-  （`getLineMax` 却算了），划线底色、把手往左偏（前面两个空格就偏 ≈ 9px），空格拉得宽的行长按会落在空格上、选不中词。
-  `ChapterLayout.spaceStretch` 按 TextLine.justify 的算法补：（版心宽 − getPrimaryHorizontal(行尾)）÷ 行内 U+0020 数，画的时候加、点按时减（迭代求解）
-- 已知取舍：API 34 没有字间两端对齐，中文行尾会有不足一字的参差；表格压成一行一行的文字；竖排、内嵌字体、复杂 CSS 不还原——这类书切「原版」
+- **排版规则**（用户 2026-12-15：中文参考 W3C clreq，英文参考 Bringhurst《The Elements of Typographic Style》）。测试书 `/sdcard/Books/TypeTest.epub`（书架上叫「排版测试」，
+  第一章中文各种标点 / 中西混排、第二章英文；生成脚本没入库）。纯函数在 `text/Typography.kt`（有单测）：
+  - **中文串用 CJK 字体排**（`CjkRun`，MetricAffectingSpan）：`Typography.cjkRuns` 认出汉字 / 假名 / 全角标点，以及**夹在中文里的歧义标点**（‘’“”—…）——
+    Roboto 里它们是窄的、偏在一边的西文形；段落大半是中文时段首引号也算。字体是 `SystemFonts` 里按书的语言挑的 Noto CJK 那一面
+    （zh-Hans / Hant / ja / ko 的标点位置各不同；`TextRunShaper.getFont` 给的 ttc 序号是错的，别用）；用户字体本身的引号已经全宽就不套
+  - **标点挤压**：Android 14 的 Minikin 默认就开 `chws`（「。」」相邻只占 1.5 字）。**不要**再显式设 `fontFeatureSettings="chws"`：每次量字都要重新解析，排版慢 3 倍
+  - **中西文间距**（clreq 3.2.1）：汉字和西文字母 / 数字直接相邻时补 1/4 字（`HanGap`，ReplacementSpan 加在汉字两侧，**不改字符**）；已有空格、标点、全角字母、上下标不补；行首行尾的朝外那半边挪掉
+  - **两端对齐全在画的时候做**（`ChapterLayout.planJustification`）：StaticLayout 用 `JUSTIFICATION_MODE_NONE`——开 INTER_WORD 的话断行允许把空格压到 2/3，
+    它宁可把一行压得词粘在一起也不断字（《老人与海》）。断行时空格先收窄 0.05em（`WORD_SHRINK_EM`，≈ 词距下限 80%，同 InDesign 默认），画的时候每行补回：
+    有中文字的行把空白摊在字与字之间（`CjkRun.spacing` 画时设 letterSpacing，只加在中文串上，西文词内不加字距）+ 空格；纯西文行只拉空格（画笔 wordSpacing）；
+    段末行空格还原成正常宽度。行首（非段首）的全角开括号 / 前引号收掉左半格（clreq 行首挤压）。`drawnX` / `hit` 按同一方案换算坐标（划线、选字）
+  - 画笔要 `LINEAR_TEXT_FLAG | SUBPIXEL_TEXT_FLAG`：否则 Minikin 把字距、字宽取整到像素，拉过的行会把空格吃没
+  - 行高：CJK 字体的 ascent/descent 比 Roboto 大，`LineMetrics`（LineHeightSpan，取代原来的 ParagraphGap）把每行统一成基础画笔的度量再加段距——**行距不因中文字体变**
+  - **避头尾**：中文章节 `LineBreakConfig.LINE_BREAK_STYLE_STRICT`（API 33+）
+  - **断字**：`HYPHENATION_FREQUENCY_FULL`，画笔语言 = 书的 `dc:language`（`EpubSpine.language`；zh / ja / und 等退回 en-US）。中文章节 locale 列表中文在前、西文章节西文在前
+  - **缩进**（Bringhurst 2.3.2）：中文段 2 字；西文段 1em，标题后第一段齐头（`afterHeading`）
+  - **孤行寡行**（Bringhurst 2.4.8–9）：段尾一行不单独落在页首（从上一页挪一行下来，上一页至少留 2 行），段首一行不单独留在页底（`keepTogether`）；
+    缩短了的页 `topInset` 按整页算，版心上沿不跳
+  - 开书性能（speed-profile 编译后，《情人》续读）：0.32–0.36s，和改之前持平；这批新代码已采进 baseline profile（12-15 重采合并）
+- 已知取舍：表格压成一行一行的文字；竖排、内嵌字体、复杂 CSS 不还原——这类书切「原版」
 - **三种模式**（版式面板最后一行「模式：文字 原版 漫画」——用户 2026-12-09 从工具条顶栏右侧收进来，几乎不用；`BookKind.WEB` 只出现在 `kindOverride`）：文字 = 原生；原版 = Readium（慢，还原出版商版式）；漫画 = 直读。
   切换时从同一章、同一进度接着读
 

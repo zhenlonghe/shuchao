@@ -12,8 +12,12 @@ data class EpubMeta(
     val coverEntry: String?,   // 封面图片在 ZIP 内的条目名
 )
 
-/** 阅读顺序：每个章节文档在 ZIP 内的条目名。 */
-data class EpubSpine(val documents: List<String>, val fixedLayout: Boolean)
+/**
+ * 阅读顺序：每个章节文档在 ZIP 内的条目名。
+ * [language]：OPF 里的 dc:language（BCP 47，如 zh-CN / zh-TW / en）；没写 = null。不可全信（calibre 常把中文书标成 en），
+ * 文字引擎只拿它分简繁 / 选西文断字规则，是不是中文按正文判断。
+ */
+data class EpubSpine(val documents: List<String>, val fixedLayout: Boolean, val language: String? = null)
 
 /** 目录里的一条：标题 + 指向的章节文档（ZIP 条目名，不带片段）。 */
 data class TocItem(val title: String, val document: String)
@@ -87,7 +91,8 @@ object EpubMetaParser {
         val fixed = opf.elements("meta").any {
             it.getAttribute("property") == "rendition:layout" && it.textContent.trim() == "pre-paginated"
         }
-        return EpubSpine(documents, fixed)
+        val language = opf.elements("language").firstNotNullOfOrNull { it.textContent?.trim()?.takeIf(String::isNotEmpty) }
+        return EpubSpine(documents, fixed, language)
     }
 
     internal fun parseOpf(opf: Document, opfPath: String): EpubMeta {

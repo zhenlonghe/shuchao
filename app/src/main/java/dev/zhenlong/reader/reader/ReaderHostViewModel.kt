@@ -123,7 +123,7 @@ class ReaderHostViewModel(app: Application, savedState: SavedStateHandle) : Andr
             // 目录里每个文档的第一条标题：章首当标题排、页脚写章名。坏目录不影响开书
             val toc = runCatching { EpubMetaParser.parseToc(zip) }.getOrDefault(emptyList())
             val titles = spine.documents.map { doc -> toc.firstOrNull { it.document == doc }?.title }
-            val text = TextEngine(viewModelScope, zip, spine.documents, titles, estimator, target, startSpot(book.locatorJson))
+            val text = TextEngine(viewModelScope, zip, spine.documents, titles, estimator, target, startSpot(book.locatorJson), spine.language)
             HostState.Ready(book, manga, text)
         } catch (e: Exception) {
             Log.w(TAG, "cannot open ${book.fileName}", e)
@@ -403,7 +403,7 @@ class ReaderHostViewModel(app: Application, savedState: SavedStateHandle) : Andr
     private companion object {
         const val TAG = "Reader"
         /** 解析 / 排版 / 分页的代码改了（同样的参数排出来的页会不同）就加一：旧进度里的页号提示作废。 */
-        const val LAYOUT_VERSION = 1
+        const val LAYOUT_VERSION = 3
         const val BASE_TEXT_SP = 16f   // 字号滑块 1.0 档；和之前 Readium 的默认字号一致
         const val SAVE_DEBOUNCE_MS = 1_000L
     }
