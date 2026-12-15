@@ -262,6 +262,8 @@ class TextEngine(
     private fun findCjkFace(paint: TextPaint): Typeface? {
         val em = paint.textSize
         if (paint.measureText("\u201C") >= em * 0.9f) return null   // 正文字体自己有全角引号
+        // 用户选的中文字体自己有汉字（如霞鹜文楷：引号是窄的西文形）= 用它自己的，不能整串换成系统中文字体，否则选了等于没选
+        if (paint.typeface != Typeface.DEFAULT && ownsHan(paint)) return null
         // 系统给这种文字配的中文字体：fonts.xml 里按语言分的字面（同一个 ttc 里简 / 繁 / 日 / 韩各一个），和汉字回退时用的是同一个。
         // 不用 TextRunShaper.getFont 问：真机上它给的字面号不对（简体是 #2，它说 #0 = 日文）
         val script = when (cjkLocale.language) {
@@ -281,6 +283,13 @@ class TextEngine(
         val full = probe.measureText("\u201C") >= em * 0.9f
         Log.i(TAG, "cjk face: ${font.file?.name} #${font.ttcIndex} $script full-width quotes=$full")
         return face.takeIf { full }
+    }
+
+    /** 汉字是不是由画笔的字体本身（而不是系统回退）画的：从文件描述符载入的用户字体 [android.graphics.fonts.Font.getFile] 是 null。 */
+    private fun ownsHan(paint: TextPaint): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        val glyphs = android.graphics.text.TextRunShaper.shapeTextRun("永", 0, 1, 0, 1, 0f, 0f, false, paint)
+        return glyphs.glyphCount() > 0 && glyphs.getFont(0).file == null
     }
 
     /**

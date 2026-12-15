@@ -145,7 +145,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
   第一章中文各种标点 / 中西混排、第二章英文；生成脚本没入库）。纯函数在 `text/Typography.kt`（有单测）：
   - **中文串用 CJK 字体排**（`CjkRun`，MetricAffectingSpan）：`Typography.cjkRuns` 认出汉字 / 假名 / 全角标点，以及**夹在中文里的歧义标点**（‘’“”—…）——
     Roboto 里它们是窄的、偏在一边的西文形；段落大半是中文时段首引号也算。字体是 `SystemFonts` 里按书的语言挑的 Noto CJK 那一面
-    （zh-Hans / Hant / ja / ko 的标点位置各不同；`TextRunShaper.getFont` 给的 ttc 序号是错的，别用）；用户字体本身的引号已经全宽就不套
+    （zh-Hans / Hant / ja / ko 的标点位置各不同；`TextRunShaper.getFont` 给的 ttc 序号是错的，别用）；用户字体本身的引号已经全宽就不套；用户字体自己有汉字（`ownsHan`：「永」的字形来自 fd 载入的字体）也不套——霞鹜文楷的引号是窄的，12-15 之前因此整串换成了 Noto，选了等于没选
   - **标点挤压**：Android 14 的 Minikin 默认就开 `chws`（「。」」相邻只占 1.5 字）。**不要**再显式设 `fontFeatureSettings="chws"`：每次量字都要重新解析，排版慢 3 倍
   - **中西文间距**（clreq 3.2.1）：汉字和西文字母 / 数字直接相邻时补 1/4 字（`HanGap`，ReplacementSpan 加在汉字两侧，**不改字符**）；已有空格、标点、全角字母、上下标不补；行首行尾的朝外那半边挪掉
   - **两端对齐全在画的时候做**（`ChapterLayout.planJustification`）：StaticLayout 用 `JUSTIFICATION_MODE_NONE`——开 INTER_WORD 的话断行允许把空格压到 2/3，
