@@ -416,7 +416,7 @@ class ReaderHostViewModel(app: Application, savedState: SavedStateHandle) : Andr
     private companion object {
         const val TAG = "Reader"
         /** 解析 / 排版 / 分页的代码改了（同样的参数排出来的页会不同）就加一：旧进度里的页号提示作废。 */
-        const val LAYOUT_VERSION = 4
+        const val LAYOUT_VERSION = 5
         const val BASE_TEXT_SP = 16f   // 字号滑块 1.0 档；和之前 Readium 的默认字号一致
         const val SAVE_DEBOUNCE_MS = 1_000L
     }

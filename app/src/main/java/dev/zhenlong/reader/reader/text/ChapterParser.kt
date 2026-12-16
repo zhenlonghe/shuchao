@@ -13,8 +13,6 @@ import android.text.style.MetricAffectingSpan
 import android.text.style.ReplacementSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
-import android.text.style.SubscriptSpan
-import android.text.style.SuperscriptSpan
 import android.text.style.UnderlineSpan
 import org.jsoup.Jsoup
 import java.io.ByteArrayInputStream
@@ -59,6 +57,31 @@ class CjkRun(face: Typeface?) : MetricAffectingSpan() {
         /** 正在画的这一行每个中文字加的字距（px）。只在主线程、画一行的期间不为 0。 */
         @JvmStatic
         var spacing = 0f
+    }
+}
+
+/**
+ * 上标 / 下标：缩到 0.7 倍，基线挪动以**不超出正文这一行的上下沿**为限。
+ * 系统的 SuperscriptSpan 按原字号的半个 ascent 上移，缩小后的字顶会高出行顶约 0.2em——
+ * 每行是按行裁剪着画的（[ChapterLayout]），出界的那截会在上一行画的时候按上一行的字距再画一遍，成了一串小撇。
+ */
+class ScriptSpan(private val sup: Boolean) : MetricAffectingSpan() {
+    override fun updateMeasureState(tp: TextPaint) = apply(tp)
+    override fun updateDrawState(tp: TextPaint) = apply(tp)
+
+    private fun apply(tp: TextPaint) {
+        val ascent = -tp.ascent()
+        val descent = tp.descent()
+        tp.textSize *= SIZE
+        tp.baselineShift += if (sup) {
+            -minOf(ascent / 2, ascent + tp.ascent()).coerceAtLeast(0f).toInt()
+        } else {
+            minOf(ascent / 4, descent - tp.descent()).coerceAtLeast(0f).toInt()
+        }
+    }
+
+    private companion object {
+        const val SIZE = 0.7f
     }
 }
 
@@ -166,7 +189,7 @@ class ChapterParser(private val em: Int, private val cjkFace: Typeface? = null, 
     /** 中西文间距（[HanGap]）。上下标（脚注号）贴着字，不加。 */
     private fun autospace() {
         val gap = em * AUTOSPACE_EM
-        val scripts = spans.ranges { it is SuperscriptSpan || it is SubscriptSpan }
+        val scripts = spans.ranges { it is ScriptSpan }
         fun inScript(i: Int) = scripts.any { i in it }
         var at = -1
         var side = 0
@@ -232,6 +255,17 @@ class ChapterParser(private val em: Int, private val cjkFace: Typeface? = null, 
         if (tag == "td" || tag == "th") out.append("  ")
     }
 
+    private fun visibleCount(start: Int, end: Int): Int {
+        var n = 0
+        var i = start
+        while (i < end) {
+            val c = Character.codePointAt(out, i)
+            if (!Character.isWhitespace(c)) n++
+            i += Character.charCount(c)
+        }
+        return n
+    }
+
     private fun style(tag: String, e: Element, start: Int, end: Int) {
         fun span(what: Any) = spans.add(what, start, end)
         when (tag) {
@@ -252,8 +286,8 @@ class ChapterParser(private val em: Int, private val cjkFace: Typeface? = null, 
             "b", "strong" -> span(StyleSpan(Typeface.BOLD))
             "i", "em", "cite" -> span(StyleSpan(Typeface.ITALIC))
             "u" -> span(UnderlineSpan())
-            "sup" -> { span(SuperscriptSpan()); span(RelativeSizeSpan(0.7f)) }
-            "sub" -> { span(SubscriptSpan()); span(RelativeSizeSpan(0.7f)) }
+            // 几个字以内是脚注号 / 上下标；再长就是出版商拿 <sup> 排的夹注（如「（日本系列电影……）」整段），按小字排在基线上
+            "sup", "sub" -> if (visibleCount(start, end) <= SCRIPT_MAX_CHARS) span(ScriptSpan(tag == "sup")) else span(RelativeSizeSpan(NOTE_SIZE))
             "a" -> e.attr("href").takeIf { it.isNotEmpty() }?.let { span(LinkSpan(it)) }
             "center" -> span(AlignmentSpan.Standard(Layout.Alignment.ALIGN_CENTER))
         }
@@ -324,6 +358,9 @@ class ChapterParser(private val em: Int, private val cjkFace: Typeface? = null, 
         val HEADING_SIZES = floatArrayOf(1.5f, 1.3f, 1.15f, 1.05f, 1f, 1f)
         /** 中西文间距：四分之一个汉字宽（clreq） */
         const val AUTOSPACE_EM = 0.25f
+        /** 上下标最多几个字（不算空白），再长按夹注排。 */
+        const val SCRIPT_MAX_CHARS = 6
+        const val NOTE_SIZE = 0.8f
         /** 有字的这些块之后，下一个西文段落照常缩进（容器 div / section 不算：标题和正文常各包一层）。 */
         val TEXT_BLOCKS = setOf("p", "blockquote", "li", "pre", "td", "dd", "dt")
     }

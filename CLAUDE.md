@@ -151,7 +151,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
   - **两端对齐全在画的时候做**（`ChapterLayout.planJustification`）：StaticLayout 用 `JUSTIFICATION_MODE_NONE`——开 INTER_WORD 的话断行允许把空格压到 2/3，
     它宁可把一行压得词粘在一起也不断字（《老人与海》）。断行时空格先收窄 0.05em（`WORD_SHRINK_EM`，≈ 词距下限 80%，同 InDesign 默认），画的时候每行补回：
     有中文字的行把空白摊在字与字之间（`CjkRun.spacing` 画时设 letterSpacing，只加在中文串上，西文词内不加字距）+ 空格；纯西文行只拉空格（画笔 wordSpacing）；
-    段末行空格还原成正常宽度。行首（非段首）的全角开括号 / 前引号收掉左半格（clreq 行首挤压）。`drawnX` / `hit` 按同一方案换算坐标（划线、选字）
+    段末行空格还原成正常宽度。行首（非段首）的全角开括号 / 前引号收掉左半格（clreq 行首挤压；只收字形左边真空着的部分、至多半格——文楷的引号窄且贴左，按半格收会被版心裁掉）。`drawnX` / `hit` 按同一方案换算坐标（划线、选字）
   - 画笔要 `LINEAR_TEXT_FLAG | SUBPIXEL_TEXT_FLAG`：否则 Minikin 把字距、字宽取整到像素，拉过的行会把空格吃没
   - 行高：CJK 字体的 ascent/descent 比 Roboto 大，`LineMetrics`（LineHeightSpan，取代原来的 ParagraphGap）把每行统一成基础画笔的度量再加段距——**行距不因中文字体变**
   - **避头尾**：中文章节 `LineBreakConfig.LINE_BREAK_STYLE_STRICT`（API 33+）
@@ -159,6 +159,8 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
   - **缩进**（Bringhurst 2.3.2）：中文段 2 字；西文段 1em，标题后第一段齐头（`afterHeading`）
   - **孤行寡行**（Bringhurst 2.4.8–9）：段尾一行不单独落在页首（从上一页挪一行下来，上一页至少留 2 行），段首一行不单独留在页底（`keepTogether`）；
     缩短了的页 `topInset` 按整页算，版心上沿不跳
+  - **上下标**（`ScriptSpan`）：0.7 倍，基线挪动不超出正文行的上下沿——每行按行裁剪着画，出界的部分会在邻行按邻行的字距再画一遍（成串小撇，《祈祷落幕时》）。
+    超过 6 个字的 `<sup>/<sub>` 是出版商拿来排的夹注，按 0.8 倍小字排在基线上
   - 开书性能（speed-profile 编译后，《情人》续读）：0.32–0.36s，和改之前持平；这批新代码已采进 baseline profile（12-15 重采合并）
 - 已知取舍：表格压成一行一行的文字；竖排、内嵌字体、复杂 CSS 不还原——这类书切「原版」
 - **三种模式**（版式面板最后一行「模式：文字 原版 漫画」——用户 2026-12-09 从工具条顶栏右侧收进来，几乎不用；`BookKind.WEB` 只出现在 `kindOverride`）：文字 = 原生；原版 = Readium（慢，还原出版商版式）；漫画 = 直读。

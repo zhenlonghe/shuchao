@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.text.LineBreakConfig
 import android.graphics.text.LineBreaker
@@ -13,6 +14,7 @@ import android.text.Spannable
 import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.style.MetricAffectingSpan
 import android.text.style.LeadingMarginSpan
 import android.text.style.LineHeightSpan
 import android.text.style.RelativeSizeSpan
@@ -535,12 +537,19 @@ class ChapterLayout(
     /** 画笔的 wordSpacing 加在哪些字上（Minikin：空格和不换行空格）。 */
     private fun isWordSpace(c: Char) = c == ' ' || c == '\u00A0'
 
-    /** 行首（不是段首）的全角开括号 / 前引号：字形在右半格，左半格是空的。clreq 的行首挤压：收掉这半格（整行左移）。 */
+    /**
+     * 行首（不是段首）的全角开括号 / 前引号：字形在右半格，左半格是空的。clreq 的行首挤压：收掉这半格（整行左移）。
+     * 只收字形左边真空着的那段、至多半个字：有的中文字体（霞鹜文楷）引号是窄的、贴着左沿，按半格收会把它挪出版心被裁掉
+     */
     private fun openingTrim(start: Int): Float {
         val text = content.text
         if (start == 0 || text[start - 1] == '\n' || text[start] !in OPENING) return 0f
         if (text.getSpans(start, start + 1, CjkRun::class.java).isEmpty()) return 0f   // 西文的引号（窄的）不收
-        return layout.paint.textSize / 2
+        val paint = TextPaint(layout.paint)
+        text.getSpans(start, start + 1, MetricAffectingSpan::class.java).forEach { it.updateMeasureState(paint) }
+        val bounds = Rect()
+        paint.getTextBounds(text, start, start + 1, bounds)
+        return bounds.left.toFloat().coerceIn(0f, paint.textSize / 2)
     }
 
     private fun isWesternLetter(c: Char) = Character.isLetter(c) && !Typography.isCjk(c.code)
