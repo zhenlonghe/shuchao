@@ -376,14 +376,7 @@ class ChapterLayout(
                 val plan = plans[line - first]
                 CjkRun.spacing = plan?.cjk ?: 0f
                 paint.wordSpacing = baseWordSpacing + (plan?.space ?: 0f)
-                if (plan == null || plan.shift == 0f) {
-                    drawLine(canvas, line)
-                } else {
-                    canvas.save()
-                    canvas.translate(-plan.shift, 0f)
-                    drawLine(canvas, line)
-                    canvas.restore()
-                }
+                drawLine(canvas, line, plan?.shift ?: 0f)
             }
         } finally {
             CjkRun.spacing = 0f
@@ -662,9 +655,11 @@ class ChapterLayout(
     }
 
     /** 只画这一行：Layout 没有公开的按行画的接口，用裁剪让它只画裁剪范围里的那一行（画布已在排版坐标系里）。 */
-    private fun drawLine(canvas: Canvas, line: Int) {
+    /** 只画第 [line] 行，整行左移 [shift]。先裁后移：裁剪框是版心，跟着左移的话行尾那个字会被切掉一截。 */
+    private fun drawLine(canvas: Canvas, line: Int, shift: Float) {
         canvas.save()
         canvas.clipRect(0, layout.getLineTop(line), layout.width, layout.getLineBottom(line))
+        if (shift != 0f) canvas.translate(-shift, 0f)
         layout.draw(canvas)
         canvas.restore()
     }
