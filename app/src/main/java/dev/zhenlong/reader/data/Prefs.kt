@@ -12,7 +12,9 @@ import kotlinx.coroutines.flow.map
 
 /** 文字书排版，全局生效（SPEC §5.4）。除字体外都是滑块上的档位。 */
 data class ReaderStyle(
+    /** 字号也是中文书 / 西文书各一档（用户 2026-12-21，同字体），用 [fontSizeStepFor] 取。 */
     val fontSizeStep: Int = DEFAULT_FONT_STEP,
+    val latinFontSizeStep: Int = DEFAULT_FONT_STEP,
     /**
      * 字体文件夹里的文件名；null = 系统字体（只作兜底，面板里不再列出，用户 2026-12-15）。
      * 中文书 / 西文书各记一个（[fontFor]），读英文书不受中文字体影响，反之亦然。
@@ -29,7 +31,9 @@ data class ReaderStyle(
     fun fontFor(cjkBook: Boolean): String? = if (cjkBook) cjkFont else latinFont
     fun withFont(cjkBook: Boolean, fileName: String?) = if (cjkBook) copy(cjkFont = fileName) else copy(latinFont = fileName)
 
-    val fontScale: Double get() = FONT_SCALES[fontSizeStep]
+    fun fontSizeStepFor(cjkBook: Boolean): Int = if (cjkBook) fontSizeStep else latinFontSizeStep
+    fun withFontSizeStep(cjkBook: Boolean, step: Int) = if (cjkBook) copy(fontSizeStep = step) else copy(latinFontSizeStep = step)
+    fun fontScaleFor(cjkBook: Boolean): Double = FONT_SCALES[fontSizeStepFor(cjkBook)]
     val lineHeight: Double get() = LINE_MIN + lineHeightStep * LINE_STEP_SIZE
 
     /** 加粗：每一笔加宽多少（em）。0 = 字体原样。 */
@@ -85,7 +89,8 @@ class Prefs(private val context: Context) {
 
     /** 一套排版的键；漫画模式的键带 `manga.` 前缀。 */
     private class StyleKeys(prefix: String) {
-        val fontSizeStep = intPreferencesKey("${prefix}fontSizeStep")
+        val fontSizeStep = intPreferencesKey("${prefix}fontSizeStep")   // 中文书的字号（沿用旧键）
+        val latinFontSizeStep = intPreferencesKey("${prefix}latinFontSizeStep")
         val fontFamily = stringPreferencesKey("${prefix}fontFamily")
         val customFont = stringPreferencesKey("${prefix}customFont")   // 中文书的字体（沿用旧键）
         val latinFont = stringPreferencesKey("${prefix}latinFont")
@@ -113,6 +118,8 @@ class Prefs(private val context: Context) {
 
     private fun Preferences.style(k: StyleKeys, d: ReaderStyle, legacyMargin: Int? = null) = ReaderStyle(
         fontSizeStep = (this[k.fontSizeStep] ?: d.fontSizeStep).coerceIn(0, ReaderStyle.FONT_STEPS - 1),
+        // 分开之前只有一个字号：西文书没存过就沿用它，升级后字号不变
+        latinFontSizeStep = (this[k.latinFontSizeStep] ?: this[k.fontSizeStep] ?: d.latinFontSizeStep).coerceIn(0, ReaderStyle.FONT_STEPS - 1),
         // 旧版存过 fontFamily = SYSTEM 时 customFont 不算数
         cjkFont = this[k.customFont]?.takeIf { this[k.fontFamily] != "SYSTEM" },
         latinFont = this[k.latinFont],
@@ -130,6 +137,7 @@ class Prefs(private val context: Context) {
     suspend fun setReaderStyle(kind: BookKind, style: ReaderStyle) = context.dataStore.edit {
         val k = if (kind == BookKind.MANGA) mangaKeys else textKeys
         it[k.fontSizeStep] = style.fontSizeStep
+        it[k.latinFontSizeStep] = style.latinFontSizeStep
         it.remove(k.fontFamily)
         it[k.fontWeightStep] = style.fontWeightStep
         it[k.lineHeightStep] = style.lineHeightStep

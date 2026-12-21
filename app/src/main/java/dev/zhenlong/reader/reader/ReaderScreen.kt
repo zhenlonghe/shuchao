@@ -432,7 +432,7 @@ private fun ReaderStyle.toPreferences(fonts: List<UserFont>, cjkBook: Boolean) =
     theme = Theme.LIGHT,
     textColor = ReadiumColor(AndroidColor.BLACK),   // LIGHT 主题的字是 #121212，墨水屏上要纯黑
     backgroundColor = ReadiumColor(AndroidColor.WHITE),
-    fontSize = fontScale,
+    fontSize = fontScaleFor(cjkBook),
     // 没选 / 字体文件不在了（被删 / 授权被撤）= 出版商指定的字体，没指定就是系统字体
     fontFamily = fontFor(cjkBook)?.let { name -> fonts.firstOrNull { it.fileName == name } }?.let { FontFamily(it.family) },
     lineHeight = lineHeight,
@@ -589,10 +589,10 @@ private val BottomMarkGap = 6.dp
 private fun TypePanel(mode: BookKind, style: ReaderStyle, fonts: List<UserFont>, cjkBook: Boolean, onStyle: (ReaderStyle) -> Unit, onPickFolder: () -> Unit) {
     FontGrid(style, fonts, cjkBook, onStyle, onPickFolder)
     StepSlider(
-        "字号", ReaderStyle.FONT_STEPS, style.fontSizeStep,
+        "字号", ReaderStyle.FONT_STEPS, style.fontSizeStepFor(cjkBook),
         less = { Text("A", fontSize = 13.sp) },
         more = { Text("A", fontSize = 21.sp) },
-    ) { onStyle(style.copy(fontSizeStep = it)) }
+    ) { onStyle(style.withFontSizeStep(cjkBook, it)) }
     if (mode == BookKind.TEXT) {
         StepSlider(
             "粗细", ReaderStyle.WEIGHT_STEPS, style.fontWeightStep,

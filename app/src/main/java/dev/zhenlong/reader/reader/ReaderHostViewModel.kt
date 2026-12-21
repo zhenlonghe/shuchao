@@ -194,7 +194,7 @@ class ReaderHostViewModel(app: Application, savedState: SavedStateHandle) : Andr
         val (w, h, density) = textViewport ?: return
         val engine = (_state.value as? HostState.Ready)?.text ?: return
         val style = textStyle.value
-        val textSize = BASE_TEXT_SP * spToPx * style.fontScale.toFloat()
+        val textSize = BASE_TEXT_SP * spToPx * style.fontScaleFor(cjkBook).toFloat()
         val lineHeight = style.lineHeight.toFloat()
         // 跨进程不变的指纹：字体用文件 URI；系统升级可能换字体 / 断行规则，带上系统版本；排版代码改了就改 LAYOUT_VERSION
         val font = userFont(style)?.uri?.toString() ?: "system"
