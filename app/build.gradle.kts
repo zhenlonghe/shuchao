@@ -15,8 +15,8 @@ android {
         applicationId = "dev.zhenlong.reader"
         minSdk = 30
         targetSdk = 30
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
     }
 
     // 正式签名读根目录的 keystore.properties（不入库；storeFile / storePassword / keyAlias / keyPassword）。
