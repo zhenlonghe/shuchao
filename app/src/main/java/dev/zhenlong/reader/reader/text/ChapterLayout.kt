@@ -110,8 +110,8 @@ private class LineMetrics(private val gap: Int, base: TextPaint) : LineHeightSpa
     }
 }
 
-/** 一段要涂底色的文字（划线、正在选的选区）：章内字符区间 [start, end)，[color] 是 ARGB。 */
-class Mark(val start: Int, val end: Int, val color: Int)
+/** 一段要标出来的文字：章内字符区间 [start, end)，[color] 是 ARGB。涂底色（划线、正在选的选区），或者 [wavy] = 字下一道波浪线（查过的词）。 */
+class Mark(val start: Int, val end: Int, val color: Int, val wavy: Boolean = false)
 
 /** 一个字符位置在页上画在哪（版心坐标）：[x] 是字的左 / 右沿，[top] / [bottom] 是这一行字形的上下沿。 */
 class Caret(val x: Float, val top: Float, val bottom: Float)
@@ -147,6 +147,9 @@ class ChapterLayout(
          */
         const val WORD_SHRINK_EM = 0.05f
         const val UNTRUSTED_PAGES = 2
+        const val WAVE_STROKE_EM = 0.07f
+        const val WAVE_AMPLITUDE_EM = 0.05f
+        const val WAVE_LENGTH_EM = 0.36f
         val NOT_JUSTIFIED = Justify(0f, 0f, 0f, IntArray(0))
         const val OPENING = "「『（《〈“‘【〔〖［｛"
     }
@@ -387,6 +390,10 @@ class ChapterLayout(
     }
 
     private val markPaint = Paint()
+    private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = paint.textSize * WAVE_STROKE_EM
+    }
 
     /**
      * 划线 / 选区的底色（版心坐标），要画在字的**下面一层**：和描边加粗的字画进同一个 Canvas 的话，
@@ -399,7 +406,8 @@ class ChapterLayout(
         val last = pageStarts[p + 1] - 1
         canvas.save()
         canvas.translate(0f, topInset(p) - layout.getLineTop(first).toFloat())
-        for (mark in marks) for (line in first..last) drawMark(canvas, line, mark)
+        // 波浪线最后画：查过的词后来又整句划了线，也还看得见
+        for (mark in marks.sortedBy { it.wavy }) for (line in first..last) drawMark(canvas, line, mark)
         canvas.restore()
     }
 
@@ -411,6 +419,7 @@ class ChapterLayout(
         val to = minOf(mark.end, layout.getLineVisibleEnd(line))
         if (from >= to) return
         val (glyphTop, glyphBottom) = glyphBox(line)
+        if (mark.wavy) return drawWave(canvas, line, from, to, glyphBottom, mark.color)
         markPaint.color = mark.color
         if (hasRtl(line)) {
             // 阿拉伯文 / 希伯来文等：字符偏移和 x 不同向，双向混排时选区还会断成几段。交给 Layout 算可视选区
@@ -423,6 +432,54 @@ class ChapterLayout(
             canvas.restore()
         } else {
             canvas.drawRect(drawnX(line, from), glyphTop, drawnX(line, to), glyphBottom, markPaint)
+        }
+    }
+
+    /** 字下的波浪线：中线贴着字形下沿（不超出行底，免得碰到下一行），粗细、起伏都按字号算。 */
+    private fun drawWave(canvas: Canvas, line: Int, from: Int, to: Int, glyphBottom: Float, color: Int) {
+        val (left, right) = markSpan(line, from, to)
+        val em = layout.paint.textSize
+        val amplitude = em * WAVE_AMPLITUDE_EM
+        val half = em * WAVE_LENGTH_EM / 2
+        val y = minOf(glyphBottom, layout.getLineBottom(line) - amplitude - wavePaint.strokeWidth / 2)
+        wavePaint.color = color
+        bidiPath.reset()
+        bidiPath.moveTo(left, y)
+        var x = left
+        var up = true
+        while (x < right) {
+            // 控制点的高度是曲线顶点的两倍
+            bidiPath.rQuadTo(half / 2, if (up) -amplitude * 2 else amplitude * 2, half, 0f)
+            x += half
+            up = !up
+        }
+        canvas.save()
+        canvas.clipRect(left, y - em, right, y + em)
+        canvas.drawPath(bidiPath, wavePaint)
+        canvas.restore()
+    }
+
+    /** 一段文字（在第 [line] 行上的那截）画出来的左右沿。 */
+    private fun markSpan(line: Int, from: Int, to: Int): Pair<Float, Float> {
+        if (!hasRtl(line)) return drawnX(line, from) to drawnX(line, to)
+        bidiPath.reset()
+        layout.getSelectionPath(from, to, bidiPath)
+        val bounds = RectF().also { bidiPath.computeBounds(it, true) }
+        return bounds.left to bounds.right
+    }
+
+    /** 点 (x, y)（版心坐标）在不在这一页上 [start, end) 那段字上；四周放宽 [slop]，一两个字也点得中。 */
+    fun isOn(page: Int, start: Int, end: Int, x: Float, y: Float, slop: Float): Boolean {
+        val p = local(page)
+        val yy = y - topInset(p) + layout.getLineTop(pageStarts[p])
+        return (pageStarts[p] until pageStarts[p + 1]).any { line ->
+            val from = maxOf(start, layout.getLineStart(line))
+            val to = minOf(end, layout.getLineVisibleEnd(line))
+            if (from >= to) return@any false
+            val (top, bottom) = glyphBox(line)
+            if (yy !in top - slop..bottom + slop) return@any false
+            val (left, right) = markSpan(line, from, to)
+            x in left - slop..right + slop
         }
     }
 

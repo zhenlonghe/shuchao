@@ -22,8 +22,8 @@ object HighlightExport {
     private const val LEGACY_FILE_NAME = "墨案划线.txt"   // 11-03 第一版用的名字：见到就改名接上
     private const val TAG = "HighlightExport"
 
-    /** 和 [dev.zhenlong.reader.reader.HighlightColors] 的序号一一对应。 */
-    val COLOR_NAMES = listOf("黄", "青", "紫", "绿")
+    /** 和 [dev.zhenlong.reader.reader.HighlightColors] 的序号一一对应；最后一个是查过的词（LOOKUP_MARK）。 */
+    val COLOR_NAMES = listOf("黄", "青", "紫", "绿", "查词")
 
     private val TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
     private const val RULE = "════════════════════════════════"

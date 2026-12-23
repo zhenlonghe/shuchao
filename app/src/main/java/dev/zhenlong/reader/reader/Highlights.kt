@@ -2,18 +2,15 @@ package dev.zhenlong.reader.reader
 
 import android.icu.text.BreakIterator
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -21,14 +18,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.zhenlong.reader.R
 import dev.zhenlong.reader.data.Highlight
 import dev.zhenlong.reader.reader.text.Caret
 import dev.zhenlong.reader.reader.text.ChapterLayout
-import dev.zhenlong.reader.ui.InkType
+import dev.zhenlong.reader.ui.BarIcon
 import dev.zhenlong.reader.ui.OnePx
 
 /**
@@ -43,7 +38,16 @@ internal val HighlightColors = intArrayOf(
     0xFF86C24F.toInt(),   // 绿
 )
 
-internal fun highlightColor(index: Int) = HighlightColors[index.coerceIn(0, HighlightColors.size - 1)]
+/**
+ * 查过的词（用户 2026-12-23）：和划线存在同一张表里，颜色序号用这个，画成字下一道波浪线、点一下重看释义。
+ * 淡橙，和四种划线色都分得开；线细，彩膜上比色块更淡，所以帧缓冲里的颜色也取得比观感浓。
+ */
+internal const val LOOKUP_MARK = 4
+private const val LOOKUP_COLOR = 0xFFF09A56.toInt()
+
+internal val Highlight.isLookup get() = color == LOOKUP_MARK
+
+internal fun highlightColor(index: Int) = if (index == LOOKUP_MARK) LOOKUP_COLOR else HighlightColors[index.coerceIn(0, HighlightColors.size - 1)]
 
 /** 正在选的选区的底色：中灰，和四种划线色都分得开。 */
 internal const val SELECTION_COLOR = 0xFFC4C4C4.toInt()
@@ -93,8 +97,8 @@ private val BarHeight = 52.dp
 internal val HighlightBarHeight = BarHeight
 
 /**
- * 松手后弹出的颜色条：四个色点；长按的是已有划线时，当前颜色的点加粗圈、末尾多一个「删除」。
- * 选中的是汉字 / 一个英文单词时多一个查词图标（用户 2026-12-10；`ic_dict`，第一版写的是「查词」二字）。
+ * 松手后弹出的颜色条，从左到右：查词 | 四个色点 | 删除（用户 2026-12-23：查词用得最多，放最前）。
+ * 查词只在选中的是词（几个汉字 / 英文单词）时有；删除只在长按已有的划线 / 查过的词时有，这时当前颜色的点加粗圈。
  * 白底 1px 黑框，不画阴影（墨水屏上阴影是一片脏灰）。
  */
 @Composable
@@ -103,6 +107,10 @@ internal fun HighlightBar(current: Int?, modifier: Modifier, onColor: (Int) -> U
         modifier.height(BarHeight).background(Color.White).border(OnePx, Color.Black).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (onLookup != null) {
+            BarIcon(R.drawable.ic_dict, "查词", onLookup)
+            BarDivider()
+        }
         HighlightColors.forEachIndexed { i, argb ->
             Box(Modifier.size(48.dp).clickable { onColor(i) }, contentAlignment = Alignment.Center) {
                 Canvas(Modifier.size(28.dp)) {
@@ -113,29 +121,17 @@ internal fun HighlightBar(current: Int?, modifier: Modifier, onColor: (Int) -> U
                 }
             }
         }
-        if (onLookup != null) {
+        if (onDelete != null) {
             BarDivider()
-            Box(Modifier.size(48.dp).clickable(onClick = onLookup), contentAlignment = Alignment.Center) {
-                Image(painterResource(R.drawable.ic_dict), "查词", Modifier.size(24.dp))
-            }
+            BarIcon(R.drawable.ic_delete, "删除", onDelete)
         }
-        if (onDelete != null) BarText("删除", onDelete)
     }
 }
 
-/** 色点和后面按钮之间的竖线。 */
+/** 颜色条上三组（查词 / 颜色 / 删除）之间的竖线。 */
 @Composable
 private fun BarDivider() {
     Box(Modifier.padding(horizontal = 4.dp).width(OnePx).height(24.dp).background(Color.Black))
-}
-
-/** 色点后面的文字按钮，前面一道竖线隔开。 */
-@Composable
-private fun BarText(label: String, onClick: () -> Unit) {
-    BarDivider()
-    Box(Modifier.fillMaxHeight().clickable(onClick = onClick).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-        Text(label, fontSize = InkType.Control)
-    }
 }
 
 /** 选区两端的把手：一道竖线，起点的圆点在上、终点的在下（一眼分得出哪头是哪头，也好按）。 */

@@ -65,8 +65,8 @@ private val BarGap = 16.dp
 /** 左右边距滑块的 1.0 档折算成多少 dp（和之前 Readium 的观感一致）。 */
 private const val MARGIN_UNIT_DP = 30
 
-/** 查词顺手划的线用哪个颜色：黄（[HighlightColors] 的序号）。 */
-private const val LOOKUP_COLOR = 0
+/** 点查过的词时，字的四周放宽多少也算点中（再宽就抢了翻页的点按）。 */
+private val LookupTapSlop = 6.dp
 
 /** 一次按下最后成了什么：点按、拖动（翻页的滑动）、长按（开始选字）。 */
 private enum class Press { TAP, DRAG, LONG }
@@ -77,7 +77,8 @@ private enum class Press { TAP, DRAG, LONG }
  *
  * 划线（用户 2026-11-02，仿 Kobo）：长按选中一个词，按住拖动往两边扩；松手弹出颜色条，点颜色划上。
  * 松手后选区两端有把手，拖把手可以再调。长按已有的划线 = 改色 / 删除。选区不跨页。点按始终还是翻页。
- * 颜色条上的查词图标（用户 2026-12-10）查内置词典，面板盖在半屏上（见 [DictionaryPanel]）；查到了就顺手划一道黄线（等同划线，进导出文本）。
+ * 颜色条上的查词图标（用户 2026-12-10）查内置词典，结果是词旁边的一个小窗（见 [DictionaryPopup]）；查到了的词底下留一道波浪线，
+ * 以后点一下就重看释义（用户 2026-12-23），也进划线列表和导出文本。
  */
 @Composable
 internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, onBack: () -> Unit) {
@@ -100,7 +101,7 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
     val words = remember { WordFinder() }
     val dictionary = remember { (activity.application as ReaderApp).dictionary }
     val scope = rememberCoroutineScope()
-    // 查词面板跟着选区走：选区变了 / 没了（点外面、返回、翻页）就不显示
+    // 查词小窗跟着选区走：选区变了 / 没了（点外面、返回、翻页）就不显示
     var lookup by remember { mutableStateOf<LookupResult?>(null) }
     val shownLookup = lookup?.takeIf { it.selection == selection }
     val pickFontsFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -151,9 +152,30 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
         at.y - HeaderHeight.toPx() - marginsNow.calculateTopPadding().toPx(),
     )
 
+    /** 点查过的词：选区和释义一起出来（同一帧），不经过颜色条。 */
+    fun reopen(h: Highlight) {
+        val p = pageNow ?: return
+        val s = Selection(p.layout, p.page, h.startOffset until h.endOffset, h.startOffset, h.endOffset, existing = h, settled = true)
+        scope.launch {
+            val entries = runCatching { dictionary.lookup(h.text) }.getOrDefault(emptyList())
+            if (pageNow?.layout !== p.layout || pageNow?.page != p.page || chromeNow != Chrome.Hidden) return@launch
+            selection = s
+            lookup = LookupResult(s, h.text, entries)
+        }
+    }
+
     fun onTap(at: Offset, width: Int, pagePoint: Offset) {
         val link = pageNow?.let { p -> p.layout.linkAt(p.page, pagePoint.x, pagePoint.y) }
+        val looked = pageNow?.takeIf { chromeNow == Chrome.Hidden && link == null }?.let { p ->
+            val document = ready.text.documentOf(p.chapter)
+            val slop = with(density) { LookupTapSlop.toPx() }
+            shownHighlightsNow.lastOrNull {
+                it.isLookup && it.document == document && p.layout.isOn(p.page, it.startOffset, it.endOffset, pagePoint.x, pagePoint.y, slop)
+            }
+        }
         when {
+            // 小窗开着时点另一个查过的词 = 换成它；点的就是这个词 = 关掉
+            looked != null && selectionNow.let { it == null || it.start != looked.startOffset || it.end != looked.endOffset } -> reopen(looked)
             selectionNow != null -> selection = null
             chromeNow != Chrome.Hidden -> chrome = Chrome.Hidden
             link != null -> ready.text.follow(link)
@@ -165,6 +187,7 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
     /** 长按：按在已有划线上 = 选中它（改色 / 删除）；否则选中按住的那个词，开始一段新选区。 */
     fun onLongPress(pagePoint: Offset): Boolean {
         selection = null
+        lookup = null   // 不清的话，刚点开看过的词再长按，新选区和上次的一样，弹出来的又是小窗而不是颜色条
         if (chromeNow != Chrome.Hidden) {
             chrome = Chrome.Hidden
             return false
@@ -297,7 +320,7 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
             Canvas(Modifier.fillMaxSize()) {
                 if (p == null) return@Canvas
                 val document = ready.text.documentOf(p.chapter)
-                val marks = shownHighlights.filter { it.document == document }.map { Mark(it.startOffset, it.endOffset, highlightColor(it.color)) } +
+                val marks = shownHighlights.filter { it.document == document }.map { Mark(it.startOffset, it.endOffset, highlightColor(it.color), wavy = it.isLookup) } +
                     listOfNotNull(s?.takeIf { it.existing == null && shownLookup == null }?.let { Mark(it.start, it.end, SELECTION_COLOR) })
                 drawIntoCanvas { p.layout.drawMarks(it.nativeCanvas, p.page, marks) }
                 if (s != null && s.settled && s.existing == null && shownLookup == null) {
@@ -313,21 +336,21 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
     }
 
     if (shownLookup != null) {
-        DictionaryPanel(shownLookup, margins)
+        DictionaryPopup(shownLookup, margins)
     } else {
         selection?.takeIf { it.settled }?.let { s ->
             val text = s.layout.content.text.subSequence(s.start, s.end).toString()
             val onLookup = {
                 scope.launch {
                     val entries = runCatching { dictionary.lookup(text) }.getOrDefault(emptyList())
-                    // 查的时候选区没变才弹（第一次查要先解压词典）
+                    // 查的时候选区没变才弹
                     if (selectionNow != s) return@launch
-                    // 查到了的词等同划了一道黄线（用户 2026-12-10）：进书里的划线、进 Marginalia.txt。和面板同一帧画上，墨水屏只刷一次
-                    if (s.existing == null && entries.isNotEmpty()) {
+                    // 查到了的词底下留一道波浪线（用户 2026-12-23，原来是一道黄线），存成一条划线。和小窗同一帧画上，墨水屏只刷一次
+                    if (s.existing?.isLookup != true && entries.isNotEmpty()) {
                         val document = ready.text.documentOf(s.layout.chapter)
-                        val draft = Highlight(bookId = "", document = document, startOffset = s.start, endOffset = s.end, color = LOOKUP_COLOR, text = "", createdAt = 0)
+                        val draft = Highlight(bookId = "", document = document, startOffset = s.start, endOffset = s.end, color = LOOKUP_MARK, text = text, createdAt = 0)
                         pendingEdit = { list -> list + draft }
-                        vm.addHighlight(s.layout.chapter, s.start, s.end, LOOKUP_COLOR, s.layout.content.text)
+                        vm.addHighlight(s.layout.chapter, s.start, s.end, LOOKUP_MARK, s.layout.content.text)
                     }
                     lookup = LookupResult(s, text, entries)
                 }

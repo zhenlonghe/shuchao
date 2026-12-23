@@ -53,6 +53,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
         isCoreLibraryDesugaringEnabled = true   // Readium 的 AAR 强制要求
     }
+    // 词典文件自己分块压缩过，APK 里原样存放：直接在 APK 上 mmap，不用先解到磁盘（dict/Dictionary.kt）
+    androidResources {
+        noCompress += "dict"
+    }
     buildFeatures {
         compose = true
         buildConfig = true

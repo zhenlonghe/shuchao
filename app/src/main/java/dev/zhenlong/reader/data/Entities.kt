@@ -58,7 +58,7 @@ data class Highlight(
     val document: String,
     val startOffset: Int,
     val endOffset: Int,
-    val color: Int,                   // HighlightColors 里的序号
+    val color: Int,                   // HighlightColors 里的序号；4 = 查过的词（波浪线，LOOKUP_MARK）
     val text: String,
     val createdAt: Long,
     val chapterTitle: String? = null,   // 划线时所在章的目录标题（v4 起），导出的文本文件里用；之前的划线是 null
