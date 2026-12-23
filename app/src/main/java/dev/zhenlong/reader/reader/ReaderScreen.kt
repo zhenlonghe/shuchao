@@ -502,14 +502,15 @@ internal fun Bars(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 BarIcon(R.drawable.ic_back, "返回", onBack)
-                // 书名旁边灰字写作者（用户 2026-11-02：作者平时不显示，呼出工具条时看一眼就够）。书名优先，作者最多占一截
-                Row(Modifier.weight(1f).padding(end = BarIconInset), verticalAlignment = Alignment.Bottom) {
-                    Text(title, Modifier.weight(1f, fill = false), fontSize = InkType.Body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // 书名在上、作者灰色小字在下（用户 2026-12-23：原来并排一行，字号不同、基线对不齐，显得错乱）；
+                // 各占整行宽，长书名不被作者挤短。没有作者时书名自己居中
+                Column(Modifier.weight(1f).padding(end = BarIconInset)) {
+                    Text(title, fontSize = InkType.Body, lineHeight = 21.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (!author.isNullOrBlank()) {
                         Text(
                             author,
-                            Modifier.padding(start = 8.dp, bottom = 1.dp).widthIn(max = 120.dp),
-                            fontSize = InkType.Caption,
+                            fontSize = InkType.Small,
+                            lineHeight = 17.sp,
                             color = SecondaryInk,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
