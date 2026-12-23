@@ -671,7 +671,7 @@ private class FontChoice(val label: String, val family: ComposeFontFamily?, val 
 /**
  * 字体方块（用户 2026-11-03 参考微信读书；12-06 并进字体面板）：三列，每块用那个字体本身写出它的名字（name 表里的家族名，见 [FontNames]）。
  * 只列字体文件夹里的字体，中文书末尾加一块「系统字体」兜底（用户 2026-12-23）；中文书、西文书各记各的（[ReaderStyle.fontFor]），
- * 上面一行小字说明这是哪一种书的字体，右边「更换文件夹」是低频操作，只占一个小文字按钮。文件夹还没选时整块只有一个「选择字体文件夹…」。
+ * 上面一行左边标题「Font」，右边文件夹图标 = 更换文件夹（用户 2026-12-23）。文件夹还没选时整块只有一个「选择字体文件夹…」。
  * 两行放不下就整屏分页（上下滑），右边距里是和书架同款的滚动提示条。
  * 选中的那块描黑粗边，其余 #999 细边（不铺灰底：彩膜上浅灰底就是白）。
  * 中文书只列有汉字的字体，西文书只列没有汉字的（用户 2026-12-23）。名字和 Typeface 在 IO 线程按屏读，读好一屏整屏换上；读过的有缓存，首帧就对。
@@ -706,16 +706,13 @@ private fun FontGrid(style: ReaderStyle, fonts: List<UserFont>, cjkBook: Boolean
 
     if (fonts.isNotEmpty()) {
         Row(
-            Modifier.fillMaxWidth().padding(start = ScreenMargin, end = ScreenMargin - BarIconInset, top = FontTileGap),
+            Modifier.fillMaxWidth().padding(start = ScreenMargin, end = ScreenMargin - BarIconInset - 2.dp, top = FontTileGap),   // 2dp：图标自带的边，让字形右缘对齐方块
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(if (cjkBook) "中文书字体" else "西文书字体", Modifier.weight(1f), fontSize = InkType.Caption, color = SecondaryInk, maxLines = 1)
-            Text(
-                "更换文件夹",
-                Modifier.clickable(onClick = onPickFolder).padding(horizontal = BarIconInset, vertical = 6.dp),
-                fontSize = InkType.Caption,
-                color = SecondaryInk,
-                maxLines = 1,
+            Text("Font", Modifier.weight(1f), fontSize = InkType.Caption, color = SecondaryInk, maxLines = 1)
+            Image(
+                painterResource(R.drawable.ic_folder), "更换字体文件夹",
+                Modifier.clickable(onClick = onPickFolder).padding(horizontal = BarIconInset, vertical = 6.dp).size(20.dp),
             )
         }
     }

@@ -254,7 +254,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
   字体面板 = 字体方块 · 字号 · 粗细，**一层调完**（用户 2026-12-06 取消了二级字体列表）；版式面板 = 行距 · 左右 · 上下 · 页脚 · 模式。`Panel` 只剩 `TYPE / LAYOUT`。
   **字体方块**（`FontGrid`，11-03 参考微信读书）：三列（48dp 高、8dp 间距、圆角 8dp、#999 细边，选中 2dp 黑边），每块**用该字体本身**写出字体名；
   **只列字体文件夹里的字体**（用户 2026-12-15：「系统字体」不占格子，只在没选 / 文件不在时兜底；`ReaderFont` 枚举已删，旧的 `fontFamily=SYSTEM` 读出来 = 没选）。
-  上方一行灰字「中文书字体 / 西文书字体」+ 右边小字按钮「更换文件夹」（低频，不再占一整块）；文件夹没选时整块只有「选择字体文件夹…」。
+  上方一行：左灰字标题「Font」（中西文书统一），右文件夹图标 `ic_folder` = 更换文件夹（用户 2026-12-23，原为「中文书字体 / 西文书字体」+「更换文件夹」文字）；文件夹没选时整块只有「选择字体文件夹…」。
   **每次打开字体面板重读字体文件夹**（`refreshFonts`，列表没变不动，免得原版模式重建渲染器），新放的字体不用重开书。
   **中文书 / 西文书各一个字体**（`ReaderStyle.cjkFont`（沿用旧键 `customFont`）/ `latinFont`，`fontFor(cjkBook)`）：`isCjkBook` = dc:language 是中日韩，或书名里有汉字 / 假名（不少中文 EPUB 的 language 缺失或误标 en）；开书时定在 `ReaderHostViewModel.cjkBook`，原版模式同用。
   **字号也分中文书 / 西文书**（用户 2026-12-21）：`fontSizeStep`（沿用旧键，中文）/ `latinFontSizeStep`，`fontSizeStepFor(cjkBook)`；西文键没存过时沿用旧字号。
