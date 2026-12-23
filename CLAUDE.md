@@ -259,6 +259,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
   **中文书 / 西文书各一个字体**（`ReaderStyle.cjkFont`（沿用旧键 `customFont`）/ `latinFont`，`fontFor(cjkBook)`）：`isCjkBook` = dc:language 是中日韩，或书名里有汉字 / 假名（不少中文 EPUB 的 language 缺失或误标 en）；开书时定在 `ReaderHostViewModel.cjkBook`，原版模式同用。
   **字号也分中文书 / 西文书**（用户 2026-12-21）：`fontSizeStep`（沿用旧键，中文）/ `latinFontSizeStep`，`fontSizeStepFor(cjkBook)`；西文键没存过时沿用旧字号。
   **中文书只列有汉字的字体、西文书只列没有的**（用户 2026-12-23，`fontHasCjk` 查 cmap）；中文名去掉「_GBK」「 GB 屏幕阅读版」这类后缀（`shortFontName`，撞名才写全名）。
+  **中文书末尾加一块「系统字体」**（用户 2026-12-23，部分取代 12-15；= `cjkFont` 为 null；本机是 Noto Sans CJK，不是 MiSans），西文书不加。
   名字读字体文件 name 表的家族名（`readFontFamilyName`：ID 16 > 1 > 4，中文 > 英文；如 FZPingXYSK.TTF →「方正屏显雅宋」），
   `FontNames` 进程内缓存名字和 Typeface，**只在打开字体面板时按屏在 IO 线程读**（不进开书路径）。一屏 2 行 6 块，多了上下滑整屏分页 + 右侧滚动条
   滑块左侧灰标签，两端是示意（字号大小 A、粗细细 / 粗 A、行距紧 / 松、页边窄 / 宽图标），已选段画粗线
