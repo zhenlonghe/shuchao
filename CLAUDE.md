@@ -253,13 +253,12 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
   11-03 起**只有图标、不写字**，打开着的面板在图标下画一道 16dp 短横线。
   字体面板 = 字体方块 · 字号 · 粗细，**一层调完**（用户 2026-12-06 取消了二级字体列表）；版式面板 = 行距 · 左右 · 上下 · 页脚 · 模式。`Panel` 只剩 `TYPE / LAYOUT`。
   **字体方块**（`FontGrid`，11-03 参考微信读书）：三列（48dp 高、8dp 间距、圆角 8dp、#999 细边，选中 2dp 黑边），每块**用该字体本身**写出字体名；
-  **只列字体文件夹里的字体**（用户 2026-12-15：「系统字体」不占格子，只在没选 / 文件不在时兜底；`ReaderFont` 枚举已删，旧的 `fontFamily=SYSTEM` 读出来 = 没选）。
+  **只列字体文件夹里的字体**（用户 2026-12-15：「系统字体」不占格子，只在没选 / 文件不在时兜底；`ReaderFont` 枚举已删，旧的 `fontFamily=SYSTEM` 读出来 = 没选；12-23 给中文书加过一块「系统字体」，当天又撤了）。
   上方一行：左灰字标题「Font」（中西文书统一），右文件夹图标 `ic_folder` = 更换文件夹（用户 2026-12-23，原为「中文书字体 / 西文书字体」+「更换文件夹」文字）；文件夹没选时整块只有「选择字体文件夹…」。
   **每次打开字体面板重读字体文件夹**（`refreshFonts`，列表没变不动，免得原版模式重建渲染器），新放的字体不用重开书。
   **中文书 / 西文书各一个字体**（`ReaderStyle.cjkFont`（沿用旧键 `customFont`）/ `latinFont`，`fontFor(cjkBook)`）：`isCjkBook` = dc:language 是中日韩，或书名里有汉字 / 假名（不少中文 EPUB 的 language 缺失或误标 en）；开书时定在 `ReaderHostViewModel.cjkBook`，原版模式同用。
   **字号也分中文书 / 西文书**（用户 2026-12-21）：`fontSizeStep`（沿用旧键，中文）/ `latinFontSizeStep`，`fontSizeStepFor(cjkBook)`；西文键没存过时沿用旧字号。
   **中文书只列有汉字的字体、西文书只列没有的**（用户 2026-12-23，`fontHasCjk` 查 cmap）；中文名去掉「_GBK」「 GB 屏幕阅读版」这类后缀（`shortFontName`，撞名才写全名）。
-  **中文书末尾加一块「系统字体」**（用户 2026-12-23，部分取代 12-15；= `cjkFont` 为 null；本机是 Noto Sans CJK，不是 MiSans），西文书不加。
   名字读字体文件 name 表的家族名（`readFontFamilyName`：ID 16 > 1 > 4，中文 > 英文；如 FZPingXYSK.TTF →「方正屏显雅宋」），
   `FontNames` 进程内缓存名字和 Typeface，**只在打开字体面板时按屏在 IO 线程读**（不进开书路径）。一屏 2 行 6 块，多了上下滑整屏分页 + 右侧滚动条
   滑块左侧灰标签，两端是示意（字号大小 A、粗细细 / 粗 A、行距紧 / 松、页边窄 / 宽图标），已选段画粗线

@@ -670,7 +670,7 @@ private class FontChoice(val label: String, val family: ComposeFontFamily?, val 
 
 /**
  * 字体方块（用户 2026-11-03 参考微信读书；12-06 并进字体面板）：三列，每块用那个字体本身写出它的名字（name 表里的家族名，见 [FontNames]）。
- * 只列字体文件夹里的字体，中文书末尾加一块「系统字体」兜底（用户 2026-12-23）；中文书、西文书各记各的（[ReaderStyle.fontFor]），
+ * 只列字体文件夹里的字体（系统字体不占格子，只在没选 / 文件不在时兜底）；中文书、西文书各记各的（[ReaderStyle.fontFor]），
  * 上面一行左边标题「Font」，右边文件夹图标 = 更换文件夹（用户 2026-12-23）。文件夹还没选时整块只有一个「选择字体文件夹…」。
  * 两行放不下就整屏分页（上下滑），右边距里是和书架同款的滚动提示条。
  * 选中的那块描黑粗边，其余 #999 细边（不铺灰底：彩膜上浅灰底就是白）。
@@ -696,11 +696,9 @@ private fun FontGrid(style: ReaderStyle, fonts: List<UserFont>, cjkBook: Boolean
     val turn = { delta: Int -> page = (current + delta).coerceIn(0, pageCount - 1) }
     val tiles = when {
         fonts.isEmpty() -> listOf(FontChoice("选择字体文件夹…", null, false, hint = true, onPick = onPickFolder))
-        shown?.total == 0 -> listOf(FontChoice("没有西文字体", null, false, hint = true, onPick = onPickFolder))
+        shown?.total == 0 -> listOf(FontChoice(if (cjkBook) "没有中文字体" else "没有西文字体", null, false, hint = true, onPick = onPickFolder))
         else -> shown?.tiles.orEmpty().map { t ->
-            // 选的文件不在了时实际用的也是系统字体
-            val selected = if (t.font != null) t.font.fileName == chosen else fonts.none { it.fileName == chosen }
-            FontChoice(t.label, t.family, selected) { onStyle(style.withFont(cjkBook, t.font?.fileName)) }
+            FontChoice(t.label, t.family, t.font.fileName == chosen) { onStyle(style.withFont(cjkBook, t.font.fileName)) }
         }
     }
 
@@ -742,12 +740,11 @@ private fun FontGrid(style: ReaderStyle, fonts: List<UserFont>, cjkBook: Boolean
     }
 }
 
-/** [font] = null：系统字体。 */
-private class FontPageTile(val font: UserFont?, val label: String, val family: ComposeFontFamily?)
+private class FontPageTile(val font: UserFont, val label: String, val family: ComposeFontFamily?)
 
 /** 字体面板的一屏：[total] = 这种书能选的字体总数，[tiles] = 这一屏的几块。 */
 private class FontPage(val page: Int, val total: Int, val tiles: List<FontPageTile>) {
-    val complete get() = tiles.all { it.font == null || it.family != null }
+    val complete get() = tiles.all { it.family != null }
 }
 
 /** 挑出这种书的字体、排好名字、取第 [page] 屏；[info] 有一个没读到就返回 null。 */
@@ -760,16 +757,12 @@ private fun fontPage(
     typeface: (UserFont) -> android.graphics.Typeface?,
 ): FontPage? {
     val infos = fonts.map { it to (info(it) ?: return null) }.filter { (_, i) -> i.cjk == null || i.cjk == cjkBook }
-    // 中文书末尾多一块「系统字体」兜底（用户 2026-12-23）
-    val entries: List<Pair<UserFont, FontInfo>?> = if (cjkBook) infos + null else infos
     val perPage = FONT_ROWS * FONT_COLUMNS
-    val chosenAt = entries.indexOfFirst { it != null && it.first.fileName == chosen }.let { if (it < 0 && cjkBook) entries.lastIndex else it.coerceAtLeast(0) }
-    val at = (page ?: (chosenAt / perPage)).coerceIn(0, (entries.size - 1).coerceAtLeast(0) / perPage)
+    val at = (page ?: (infos.indexOfFirst { it.first.fileName == chosen }.coerceAtLeast(0) / perPage))
+        .coerceIn(0, (infos.size - 1).coerceAtLeast(0) / perPage)
     // 精简后撞名的（同一字体的两个版本）写全名，否则分不清
     val sameName = infos.groupingBy { it.second.name }.eachCount()
-    return FontPage(at, entries.size, entries.drop(at * perPage).take(perPage).map { entry ->
-        if (entry == null) return@map FontPageTile(null, "系统字体", null)
-        val (f, i) = entry
+    return FontPage(at, infos.size, infos.drop(at * perPage).take(perPage).map { (f, i) ->
         FontPageTile(f, if (sameName[i.name] == 1) i.name else i.fullName, typeface(f)?.let { ComposeFontFamily(ComposeTypeface(it)) })
     })
 }
