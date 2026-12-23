@@ -673,38 +673,32 @@ private class FontChoice(val label: String, val family: ComposeFontFamily?, val 
  * 只列字体文件夹里的字体（用户 2026-12-15：系统字体不占格子，只在没选 / 文件不在时兜底）；中文书、西文书各记各的（[ReaderStyle.fontFor]），
  * 上面一行小字说明这是哪一种书的字体，右边「更换文件夹」是低频操作，只占一个小文字按钮。文件夹还没选时整块只有一个「选择字体文件夹…」。
  * 两行放不下就整屏分页（上下滑），右边距里是和书架同款的滚动提示条。
- * 选中的那块描黑粗边，其余 #999 细边（不铺灰底：彩膜上浅灰底就是白）。字体名和 Typeface 在 IO 线程按屏读，读好之前先用文件名、默认字体。
+ * 选中的那块描黑粗边，其余 #999 细边（不铺灰底：彩膜上浅灰底就是白）。
+ * 中文书只列有汉字的字体，西文书只列没有汉字的（用户 2026-12-23）。名字和 Typeface 在 IO 线程按屏读，读好一屏整屏换上；读过的有缓存，首帧就对。
  */
 @Composable
 private fun FontGrid(style: ReaderStyle, fonts: List<UserFont>, cjkBook: Boolean, onStyle: (ReaderStyle) -> Unit, onPickFolder: () -> Unit) {
     val context = LocalContext.current
     val perPage = FONT_ROWS * FONT_COLUMNS
     val chosen = style.fontFor(cjkBook)
-    val choices = if (fonts.isEmpty()) {
-        listOf(FontChoice("选择字体文件夹…", null, false, hint = true, onPick = onPickFolder))
-    } else {
-        emptyList()
-    }
-    val count = if (fonts.isEmpty()) 1 else fonts.size
-    val pageCount = (count + perPage - 1) / perPage
-    val selectedIndex = fonts.indexOfFirst { it.fileName == chosen }.coerceAtLeast(0)
-    var page by remember { mutableIntStateOf(selectedIndex / perPage) }
-    val current = page.coerceIn(0, pageCount - 1)
-    val turn = { delta: Int -> page = (current + delta).coerceIn(0, pageCount - 1) }
-
-    // 这一屏的用户字体：名字 + Typeface。一次读完一屏再换上，只多刷一次
-    val pageFonts = fonts.drop(current * perPage).take(perPage)
-    val loaded by produceState<Map<String, Pair<String, ComposeFontFamily?>>>(emptyMap(), pageFonts) {
+    var page by remember { mutableStateOf<Int?>(null) }   // null = 选中的字体所在的那一屏
+    val shown by produceState(
+        remember { fontPage(fonts, cjkBook, chosen, page, FontNames::cached, FontNames::cachedTypeface)?.takeIf { it.complete } },
+        fonts, cjkBook, page,
+    ) {
         value = withContext(Dispatchers.IO) {
-            pageFonts.associate { f ->
-                f.fileName to (FontNames.resolve(context, f) to FontNames.typeface(context, f)?.let { ComposeFontFamily(ComposeTypeface(it)) })
-            }
+            fontPage(fonts, cjkBook, chosen, page, { FontNames.resolve(context, it) }, { FontNames.typeface(context, it) })
         }
     }
-    val tiles = choices.ifEmpty {
-        fonts.map { f ->
-            val info = loaded[f.fileName]
-            FontChoice(info?.first ?: FontNames.of(f), info?.second, f.fileName == chosen) { onStyle(style.withFont(cjkBook, f.fileName)) }
+    val count = if (fonts.isEmpty()) 1 else (shown?.total ?: 1).coerceAtLeast(1)
+    val pageCount = (count + perPage - 1) / perPage
+    val current = shown?.page ?: 0
+    val turn = { delta: Int -> page = (current + delta).coerceIn(0, pageCount - 1) }
+    val tiles = when {
+        fonts.isEmpty() -> listOf(FontChoice("选择字体文件夹…", null, false, hint = true, onPick = onPickFolder))
+        shown?.total == 0 -> listOf(FontChoice(if (cjkBook) "没有中文字体" else "没有西文字体", null, false, hint = true, onPick = onPickFolder))
+        else -> shown?.tiles.orEmpty().map { t ->
+            FontChoice(t.label, t.family, t.font.fileName == chosen) { onStyle(style.withFont(cjkBook, t.font.fileName)) }
         }
     }
 
@@ -734,7 +728,7 @@ private fun FontGrid(style: ReaderStyle, fonts: List<UserFont>, cjkBook: Boolean
             for (r in 0 until rows) {
                 Row(horizontalArrangement = Arrangement.spacedBy(FontTileGap)) {
                     for (c in 0 until FONT_COLUMNS) {
-                        val choice = tiles.getOrNull(current * perPage + r * FONT_COLUMNS + c)
+                        val choice = tiles.getOrNull(r * FONT_COLUMNS + c)
                         Box(Modifier.weight(1f).height(FontTileHeight)) { if (choice != null) FontTile(choice) }
                     }
                 }
@@ -747,6 +741,33 @@ private fun FontGrid(style: ReaderStyle, fonts: List<UserFont>, cjkBook: Boolean
             ) { turn(it) }
         }
     }
+}
+
+private class FontPageTile(val font: UserFont, val label: String, val family: ComposeFontFamily?)
+
+/** 字体面板的一屏：[total] = 这种书能选的字体总数，[tiles] = 这一屏的几块。 */
+private class FontPage(val page: Int, val total: Int, val tiles: List<FontPageTile>) {
+    val complete get() = tiles.all { it.family != null }
+}
+
+/** 挑出这种书的字体、排好名字、取第 [page] 屏；[info] 有一个没读到就返回 null。 */
+private fun fontPage(
+    fonts: List<UserFont>,
+    cjkBook: Boolean,
+    chosen: String?,
+    page: Int?,
+    info: (UserFont) -> FontInfo?,
+    typeface: (UserFont) -> android.graphics.Typeface?,
+): FontPage? {
+    val infos = fonts.map { it to (info(it) ?: return null) }.filter { (_, i) -> i.cjk == null || i.cjk == cjkBook }
+    val perPage = FONT_ROWS * FONT_COLUMNS
+    val at = (page ?: (infos.indexOfFirst { it.first.fileName == chosen }.coerceAtLeast(0) / perPage))
+        .coerceIn(0, (infos.size - 1).coerceAtLeast(0) / perPage)
+    // 精简后撞名的（同一字体的两个版本）写全名，否则分不清
+    val sameName = infos.groupingBy { it.second.name }.eachCount()
+    return FontPage(at, infos.size, infos.drop(at * perPage).take(perPage).map { (f, i) ->
+        FontPageTile(f, if (sameName[i.name] == 1) i.name else i.fullName, typeface(f)?.let { ComposeFontFamily(ComposeTypeface(it)) })
+    })
 }
 
 @Composable

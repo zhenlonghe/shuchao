@@ -258,7 +258,8 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
   **每次打开字体面板重读字体文件夹**（`refreshFonts`，列表没变不动，免得原版模式重建渲染器），新放的字体不用重开书。
   **中文书 / 西文书各一个字体**（`ReaderStyle.cjkFont`（沿用旧键 `customFont`）/ `latinFont`，`fontFor(cjkBook)`）：`isCjkBook` = dc:language 是中日韩，或书名里有汉字 / 假名（不少中文 EPUB 的 language 缺失或误标 en）；开书时定在 `ReaderHostViewModel.cjkBook`，原版模式同用。
   **字号也分中文书 / 西文书**（用户 2026-12-21）：`fontSizeStep`（沿用旧键，中文）/ `latinFontSizeStep`，`fontSizeStepFor(cjkBook)`；西文键没存过时沿用旧字号。
-  名字读字体文件 name 表的家族名（`readFontFamilyName`：ID 16 > 1 > 4，中文 > 英文；如 FZPingXYSK.TTF →「方正屏显雅宋_GBK」），
+  **中文书只列有汉字的字体、西文书只列没有的**（用户 2026-12-23，`fontHasCjk` 查 cmap）；中文名去掉「_GBK」「 GB 屏幕阅读版」这类后缀（`shortFontName`，撞名才写全名）。
+  名字读字体文件 name 表的家族名（`readFontFamilyName`：ID 16 > 1 > 4，中文 > 英文；如 FZPingXYSK.TTF →「方正屏显雅宋」），
   `FontNames` 进程内缓存名字和 Typeface，**只在打开字体面板时按屏在 IO 线程读**（不进开书路径）。一屏 2 行 6 块，多了上下滑整屏分页 + 右侧滚动条
   滑块左侧灰标签，两端是示意（字号大小 A、粗细细 / 粗 A、行距紧 / 松、页边窄 / 宽图标），已选段画粗线
 - **字号 / 行距 / 边距都是离散滑块**（用户要求；SPEC 原为 8 档按钮 + 三选一）：字号 12 档（0.8–2.2）、行距 13 档（1.0–2.2）、

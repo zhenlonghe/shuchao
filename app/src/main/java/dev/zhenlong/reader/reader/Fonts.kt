@@ -77,26 +77,32 @@ class FontContainer(private val contentResolver: ContentResolver) : Container<Re
     override fun close() {}
 }
 
+/** 字体面板要知道的：显示名（已精简，见 [shortFontName]）、完整家族名、有没有中日韩文字（null = 读不出来，两种书都列）。 */
+class FontInfo(val name: String, val fullName: String, val cjk: Boolean?)
+
 /**
- * 字体自己的名字（字体文件 name 表里的家族名，如「仓耳今楷05」「霞鹜文楷」），字体列表按它显示；文件名只是兜底。
- * 每个字体只读一次（几 KB），进程内缓存。开书路径上不读：只在打开字体列表时按需解析（[resolve] 在 IO 线程调）。
+ * 从字体文件里读 [FontInfo]（name 表里的家族名、cmap 里有没有汉字）；读不了就用文件名。
+ * 每个字体只读一次（几十 KB），进程内缓存。开书路径上不读：只在打开字体面板时按需解析（[resolve] 在 IO 线程调）。
  */
 object FontNames {
-    private val cache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, FontInfo>()
     private val typefaces = java.util.concurrent.ConcurrentHashMap<String, android.graphics.Typeface>()
 
     // 键用文档 URI：换了字体文件夹后，同名不同内容的字体不会拿到旧文件夹的名字和 Typeface
     private val UserFont.key get() = uri.toString()
 
-    /** 已经解析过的名字；没有就用文件名。 */
-    fun of(font: UserFont): String = cache[font.key] ?: font.name
+    fun cached(font: UserFont): FontInfo? = cache[font.key]
+    fun cachedTypeface(font: UserFont): android.graphics.Typeface? = typefaces[font.key]
 
-    fun resolve(context: Context, font: UserFont): String = cache.getOrPut(font.key) {
+    fun resolve(context: Context, font: UserFont): FontInfo = cache.getOrPut(font.key) {
         runCatching {
             context.contentResolver.openFileDescriptor(font.uri, "r")!!.use { pfd ->
-                java.io.FileInputStream(pfd.fileDescriptor).channel.use(::readFontFamilyName)
+                java.io.FileInputStream(pfd.fileDescriptor).channel.use { ch ->
+                    val name = runCatching { readFontFamilyName(ch) }.getOrNull() ?: font.name
+                    FontInfo(shortFontName(name), name, runCatching { fontHasCjk(ch) }.getOrNull())
+                }
             }
-        }.getOrNull() ?: font.name
+        }.getOrNull() ?: FontInfo(font.name, font.name, null)
     }
 
     /** 把字体名用它自己画出来要的 Typeface（直接映射文件，不复制）；读不了 = null。 */
@@ -106,30 +112,86 @@ object FontNames {
 }
 
 /**
+ * 中文字体名只留主名，去掉后面的字符集 / 版本（用户 2026-12-23）：「方正屏显雅宋_GBK」→「方正屏显雅宋」，
+ * 「霞鹜文楷 GB 屏幕阅读版」→「霞鹜文楷」。西文名里的空格是名字的一部分，不动。
+ */
+internal fun shortFontName(name: String): String {
+    val short = name.substringBefore('_').substringBefore(' ').substringBefore('\u3000')
+    return if (short.any { Character.isIdeographic(it.code) }) short else name
+}
+
+private fun java.nio.channels.FileChannel.readAt(position: Long, size: Int): java.nio.ByteBuffer {
+    val buffer = java.nio.ByteBuffer.allocate(size)
+    while (buffer.hasRemaining() && read(buffer, position + buffer.position()) > 0) Unit
+    return buffer.flip() as java.nio.ByteBuffer
+}
+
+/** 字体文件里一张表的（位置，长度）；没有 = null。 */
+private fun findFontTable(channel: java.nio.channels.FileChannel, tag: Int): Pair<Long, Int>? {
+    val header = channel.readAt(0, 12)
+    if (header.remaining() < 12) return null
+    val tables = header.getShort(4).toInt() and 0xFFFF
+    val directory = channel.readAt(12, tables * 16)
+    for (i in 0 until minOf(tables, directory.remaining() / 16)) {
+        val at = i * 16
+        if (directory.getInt(at) == tag) return (directory.getInt(at + 8).toLong() and 0xFFFFFFFFL) to directory.getInt(at + 12)
+    }
+    return null
+}
+
+/** 字体自己有没有中日韩文字：查 cmap 里有没有「永」「あ」「가」。没有能认的 cmap = null。 */
+internal fun fontHasCjk(channel: java.nio.channels.FileChannel): Boolean? {
+    val (offset, length) = findFontTable(channel, 0x636D6170) ?: return null   // 'cmap'
+    val t = channel.readAt(offset, length.coerceIn(0, 4 * 1024 * 1024))
+    fun u16(at: Int) = t.getShort(at).toInt() and 0xFFFF
+    var known = false
+    for (i in 0 until u16(2)) {
+        val platform = u16(4 + i * 8)
+        val encoding = u16(6 + i * 8)
+        // 只看 Unicode 的：平台 0，或 Windows 的 1（BMP）/ 10（全部）
+        if (platform != 0 && !(platform == 3 && (encoding == 1 || encoding == 10))) continue
+        val sub = t.getInt(8 + i * 8)
+        val has: (Int) -> Boolean = when (u16(sub)) {
+            4 -> { code ->
+                val segX2 = u16(sub + 6)
+                val ends = sub + 14
+                val seg = (0 until segX2 step 2).firstOrNull { u16(ends + it) >= code }
+                if (seg == null) false else {
+                    val start = u16(ends + segX2 + 2 + seg)
+                    val delta = u16(ends + segX2 * 2 + 2 + seg)
+                    val rangeAt = ends + segX2 * 3 + 2 + seg
+                    val range = u16(rangeAt)
+                    when {
+                        code < start -> false
+                        range == 0 -> (code + delta) and 0xFFFF != 0
+                        else -> u16(rangeAt + range + (code - start) * 2) != 0
+                    }
+                }
+            }
+            12 -> { code ->
+                (0 until t.getInt(sub + 12)).any { g ->
+                    val at = sub + 16 + g * 12
+                    code in t.getInt(at)..t.getInt(at + 4)
+                }
+            }
+            else -> continue
+        }
+        known = true
+        if (CJK_PROBES.any(has)) return true
+    }
+    return if (known) false else null
+}
+
+private val CJK_PROBES = intArrayOf('永'.code, 'あ'.code, '가'.code)
+
+/**
  * 从 TrueType / OpenType 的 name 表里挑家族名：优先「排版家族名」(ID 16)，其次家族名 (ID 1)、全名 (ID 4)；
  * 语言优先中文，其次英文。只认 Unicode / Windows 平台（UTF-16BE）。不是合法字体 = null。
  */
 internal fun readFontFamilyName(channel: java.nio.channels.FileChannel): String? {
-    fun read(position: Long, size: Int): java.nio.ByteBuffer {
-        val buffer = java.nio.ByteBuffer.allocate(size)
-        while (buffer.hasRemaining() && channel.read(buffer, position + buffer.position()) > 0) Unit
-        return buffer.flip() as java.nio.ByteBuffer
-    }
-    val header = read(0, 12)
-    if (header.remaining() < 12) return null
-    val tables = header.getShort(4).toInt() and 0xFFFF
-    val directory = read(12, tables * 16)
-    var nameOffset = -1L
-    var nameLength = 0
-    for (i in 0 until minOf(tables, directory.remaining() / 16)) {
-        val at = i * 16
-        if (directory.getInt(at) == 0x6E616D65) {   // 'name'
-            nameOffset = directory.getInt(at + 8).toLong() and 0xFFFFFFFFL
-            nameLength = directory.getInt(at + 12)
-        }
-    }
-    if (nameOffset < 0 || nameLength <= 6) return null
-    val table = read(nameOffset, nameLength.coerceAtMost(256 * 1024))
+    val (nameOffset, nameLength) = findFontTable(channel, 0x6E616D65) ?: return null   // 'name'
+    if (nameLength <= 6) return null
+    val table = channel.readAt(nameOffset, nameLength.coerceAtMost(256 * 1024))
     val count = table.getShort(2).toInt() and 0xFFFF
     val strings = table.getShort(4).toInt() and 0xFFFF
     var best: String? = null
