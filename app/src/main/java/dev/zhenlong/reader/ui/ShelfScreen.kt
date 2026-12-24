@@ -130,7 +130,7 @@ fun ShelfScreen(
     // 书库还没备好：连白底都不画（窗口是透明的，见 themes.xml），不给墨水屏一次空白刷新
     if (ui == null) return
     val reads: Map<String, ReadState> = freshReads ?: ui.reads
-    // 顶层书架（含刚点开搜索、还没输字时）按最近阅读排；套内按卷序，搜索结果按书名
+    // 顶层书架（含刚点开搜索、还没输字时）按最近阅读 / 新加入排；套内按卷序，搜索结果按书名
     val topLevel = ui.seriesName == null && ui.query.isNullOrBlank()
     val items = if (topLevel) remember(ui.items, reads, ui.pinned) { arrangeByRecent(ui.items, reads, ui.pinned) } else ui.items
     var menuFor by remember { mutableStateOf<ShelfItem?>(null) }

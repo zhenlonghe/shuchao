@@ -6,15 +6,18 @@ sealed interface ShelfItem {
     val key: String
     val title: String
     val coverPath: String?
+    /** 加入书架的时间，见 [Book.addedAt]。 */
+    val addedAt: Long?
 
     data class Single(val book: Book) : ShelfItem {
         override val key get() = book.id
         override val title get() = book.title
         override val coverPath get() = book.coverPath
+        override val addedAt get() = book.addedAt
     }
 
-    /** [volumeIds]：套内各卷，按卷序（书名自然排序）。 */
-    data class Set(val series: Series, val volumeIds: List<String>) : ShelfItem {
+    /** [volumeIds]：套内各卷，按卷序（书名自然排序）。[addedAt]：最晚加入的那一卷——来了新卷，整套排到前面。 */
+    data class Set(val series: Series, val volumeIds: List<String>, override val addedAt: Long? = null) : ShelfItem {
         override val key get() = series.id
         override val title get() = series.name
         override val coverPath get() = series.coverPath
@@ -23,15 +26,16 @@ sealed interface ShelfItem {
 }
 
 /**
- * 顶层书架的顺序：置顶的最前（后置顶的在前）；其余读过的在前，按最近阅读倒序（一套按套内最近读的那一卷算）；
- * 没读过的在后，保持原来的书名顺序。只给顶层用；套内按卷序，读漫画是顺着卷读的。
+ * 顶层书架的顺序：置顶的最前（后置顶的在前）；其余按「最近阅读」和「加入书架」里较晚的那个时间倒序
+ * （一套按套内最近读 / 最近加入的那一卷算），所以新书排在最前，之后读了别的书才往后让；
+ * 两个时间都没有的（v7 之前就在库里、没读过）在后。时间相同的（同一次扫描进来的）保持原来的书名顺序。只给顶层用；套内按卷序，读漫画是顺着卷读的。
  */
 fun arrangeByRecent(items: List<ShelfItem>, reads: Map<String, ReadState>, pinned: Map<String, Long> = emptyMap()): List<ShelfItem> =
-    items.map { it to lastRead(it, reads)?.lastOpenedAt }
+    items.map { it to maxOf(lastRead(it, reads)?.lastOpenedAt ?: Long.MIN_VALUE, it.addedAt ?: Long.MIN_VALUE) }
         .sortedWith(
-            // 稳定排序：没读过的之间保持原顺序
-            compareByDescending<Pair<ShelfItem, Long?>> { pinned[it.first.key] ?: Long.MIN_VALUE }
-                .thenByDescending { it.second ?: Long.MIN_VALUE },
+            // 稳定排序：时间相同的之间保持原顺序
+            compareByDescending<Pair<ShelfItem, Long>> { pinned[it.first.key] ?: Long.MIN_VALUE }
+                .thenByDescending { it.second },
         )
         .map { it.first }
 
@@ -76,7 +80,7 @@ class Library(books: List<Book>, series: List<Series>, marks: List<ShelfMark> = 
         all = books.sortedWith(compareBy(order) { it.title })
         val grouped = all.filter { it.id !in hidden }.groupBy { it.seriesId }   // 组内沿用 all 的顺序
         top = (grouped[null].orEmpty().map { ShelfItem.Single(it) } +
-            series.filter { it.id !in hidden }.mapNotNull { s -> grouped[s.id]?.let { v -> ShelfItem.Set(s, v.map { it.id }) } })
+            series.filter { it.id !in hidden }.mapNotNull { s -> grouped[s.id]?.let { v -> ShelfItem.Set(s, v.map { it.id }, v.mapNotNull { it.addedAt }.maxOrNull()) } })
             .sortedWith(compareBy(order) { it.title })
         bySeries = series.associate { s -> s.id to grouped[s.id].orEmpty().map { ShelfItem.Single(it) } }
     }

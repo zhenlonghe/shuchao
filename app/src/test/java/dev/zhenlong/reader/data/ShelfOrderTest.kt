@@ -5,10 +5,10 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ShelfOrderTest {
-    private fun book(id: String, seriesId: String? = null) = Book(
+    private fun book(id: String, seriesId: String? = null, addedAt: Long? = null) = Book(
         id = id, fileUri = "", seriesId = seriesId, title = id, author = null, fileName = "$id.epub",
         kind = BookKind.TEXT, kindOverride = null, coverPath = null, lastModified = 0, size = 0,
-        locatorJson = null, pageIndex = null, pageCount = null, lastOpenedAt = null,
+        locatorJson = null, pageIndex = null, pageCount = null, lastOpenedAt = null, addedAt = addedAt,
     )
     private fun single(id: String) = ShelfItem.Single(book(id))
     private fun set(id: String, vararg volumes: String) = ShelfItem.Set(Series(id, "", id, null), volumes.toList())
@@ -31,6 +31,21 @@ class ShelfOrderTest {
         val reads = mapOf(read("d", 10))
         val pinned = mapOf("a" to 1L, "c" to 2L)
         assertEquals(listOf("c", "a", "d", "b"), arrangeByRecent(items, reads, pinned).map { it.key })
+    }
+
+    @Test fun newlyAddedFirstButBelowPinned() {
+        val items = listOf(single("a"), ShelfItem.Single(book("n1", addedAt = 50)), ShelfItem.Single(book("n2", addedAt = 50)), single("p"), single("r"))
+        val pinned = mapOf("p" to 1L)
+        // 同一次扫描进来的两本按原顺序；都在之前读过的 r 前面、置顶的 p 后面
+        assertEquals(listOf("p", "n1", "n2", "r", "a"), arrangeByRecent(items, mapOf(read("r", 40)), pinned).map { it.key })
+        // 加入之后又读了 r：r 回到前面
+        assertEquals(listOf("p", "r", "n1", "n2", "a"), arrangeByRecent(items, mapOf(read("r", 60)), pinned).map { it.key })
+    }
+
+    @Test fun setRanksByItsNewestVolume() {
+        val books = listOf(book("a"), book("s1", "s"), book("s2", "s", addedAt = 50), book("x", addedAt = 30))
+        val lib = Library(books, listOf(Series("s", "", "s", null)))
+        assertEquals(listOf("s", "x", "a"), arrangeByRecent(lib.top, emptyMap()).map { it.key })
     }
 
     @Test fun hiddenLeaveShelfButStayInSearch() {

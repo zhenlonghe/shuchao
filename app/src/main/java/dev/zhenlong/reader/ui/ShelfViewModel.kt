@@ -106,10 +106,11 @@ class ShelfViewModel(app: Application) : AndroidViewModel(app) {
         else dao.deleteShelfMarks(listOf(item.key))
     }
 
-    /** 移出书架（文件不动，搜索里还找得到）/ 加回书架。加回时连它所在的套一起放回来，否则从搜索里加回的卷还是看不到。 */
+    /** 移出书架（文件不动，搜索里还找得到）/ 加回书架。加回时连它所在的套一起放回来，否则从搜索里加回的卷还是看不到；加回的算刚加入，排到前面。 */
     fun setOnShelf(item: ShelfItem, onShelf: Boolean) = reader.launch {
         if (!onShelf) dao.upsertShelfMark(ShelfMark(item.key, pinnedAt = null, hidden = true))
-        else dao.deleteShelfMarks(listOfNotNull(item.key, (item as? ShelfItem.Single)?.book?.seriesId))
+        else if (item is ShelfItem.Single) dao.returnToShelf(item.book.id, item.book.seriesId, System.currentTimeMillis())
+        else dao.deleteShelfMarks(listOf(item.key))
     }
 
     /**

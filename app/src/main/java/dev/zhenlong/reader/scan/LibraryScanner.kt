@@ -121,6 +121,7 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
 
         // 2. 增量解析：未变化的直接沿用，其余并行解析；按原顺序 await，落库和进度保持单线程
         val existing = dao.allBooks().associateBy { it.id }
+        val scanTime = System.currentTimeMillis()   // 这次新进来的书共用一个加入时间：彼此之间仍按书名排
         val total = singles.size + seriesList.sumOf { it.books.size }
         var done = 0
         var lastTick = 0L
@@ -137,7 +138,7 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
                 val old = existing[id]
                 val unchanged = old != null && old.lastModified == file.lastModified && old.size == file.size && !rebuildThumbs
                 return when {
-                    !unchanged -> async(parseDispatcher) { parseBook(id, file, seriesId, old) }
+                    !unchanged -> async(parseDispatcher) { parseBook(id, file, seriesId, old, scanTime) }
                     old!!.seriesId == seriesId -> CompletableDeferred(old)
                     else -> CompletableDeferred(old.copy(seriesId = seriesId))
                 }
@@ -215,7 +216,7 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
         }
     }
 
-    private fun parseBook(id: String, file: FoundFile, seriesId: String?, old: Book?): Book {
+    private fun parseBook(id: String, file: FoundFile, seriesId: String?, old: Book?, scanTime: Long): Book {
         var meta: EpubMeta? = null
         var coverPath: String? = null
         try {
@@ -249,6 +250,7 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
             pageCount = null,
             lastOpenedAt = old?.lastOpenedAt,
             progress = old?.progress,
+            addedAt = if (old != null) old.addedAt else scanTime,   // 原地换了内容的书不算新加入
         )
     }
 

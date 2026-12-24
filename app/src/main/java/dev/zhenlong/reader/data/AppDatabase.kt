@@ -69,6 +69,16 @@ interface LibraryDao {
     @Query("DELETE FROM ShelfMark WHERE `key` IN (:keys)")
     suspend fun deleteShelfMarks(keys: List<String>)
 
+    @Query("UPDATE Book SET addedAt = :now WHERE id = :id")
+    suspend fun saveAddedAt(id: String, now: Long)
+
+    /** 加回书架：去掉移出记录，并算作刚加入（排到前面）。 */
+    @Transaction
+    suspend fun returnToShelf(bookId: String, seriesId: String?, now: Long) {
+        deleteShelfMarks(listOfNotNull(bookId, seriesId))
+        saveAddedAt(bookId, now)
+    }
+
     /** 从书库文件夹里删掉之后：书、套、置顶 / 移出记录一起清掉。划线照旧保留（同 [clearAll]）。 */
     @Transaction
     suspend fun forgetDeleted(bookIds: List<String>, seriesId: String?) {
@@ -123,7 +133,7 @@ interface LibraryDao {
     }
 }
 
-@Database(entities = [Book::class, Series::class, Highlight::class, ShelfMark::class, ReadingDay::class], version = 6, exportSchema = false)
+@Database(entities = [Book::class, Series::class, Highlight::class, ShelfMark::class, ReadingDay::class], version = 7, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): LibraryDao
 
@@ -168,8 +178,15 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v7：加入书架的时间。老书留 null：它们之间的顺序照旧。 */
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE Book ADD COLUMN addedAt INTEGER")
+            }
+        }
+
         fun open(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "library.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build()
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build()
     }
 }
