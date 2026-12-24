@@ -1,4 +1,4 @@
 <resources>
-    <!-- 墨案图标：中墨底，和 design/mkicon.py 里的 BG 一致。Kaleido 彩屏会把颜色压暗，取得偏浅 -->
-    <color name="ic_launcher_background">#628794</color>
+    <!-- 墨案图标底层：白。蓝底带黑框的圆角方块画在前景里（design/mkicon.py），四角露白 -->
+    <color name="ic_launcher_background">#FFFFFF</color>
 </resources>
