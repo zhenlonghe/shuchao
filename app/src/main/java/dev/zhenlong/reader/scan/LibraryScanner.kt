@@ -27,6 +27,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import dev.zhenlong.reader.data.Backup
+import dev.zhenlong.reader.data.LibraryFiles
+import kotlinx.coroutines.launch
 import java.io.File
 import java.security.MessageDigest
 import kotlin.math.max
@@ -102,6 +105,9 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
         val rebuildThumbs = thumbnailsOutdated()
         if (rebuildThumbs) coverDir.listFiles()?.forEach { if (it.name.startsWith("s_")) it.delete() }
 
+        // 库是空的（重装、恢复出厂、换设备）而书库里有备份：先把阅读状态读回来，收尾时接到扫到的书上
+        if (dao.hasNoUserState()) restoreBackup(root)
+
         // 1. 遍历目录树
         // 每个文件夹一次 SAF 查询，系统那边每个条目 ≈ 2ms（真机 9 个文件夹串行 ≈ 1s）：顶层列完后各套的文件夹并行查
         val singles = ArrayList<FoundFile>()
@@ -129,6 +135,7 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
 
         val seen = HashSet<String>(total * 2)
         val pending = ArrayList<Book>()
+        val fingerprints = java.util.concurrent.ConcurrentHashMap<String, String>()   // 老书补算的指纹
         val seriesRows = ArrayList<Series>()
 
         coroutineScope {
@@ -137,6 +144,7 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
                 seen += id
                 val old = existing[id]
                 val unchanged = old != null && old.lastModified == file.lastModified && old.size == file.size && !rebuildThumbs
+                if (unchanged && old!!.fingerprint == null) launch(parseDispatcher) { fingerprints[id] = fingerprintOf(file.uri) }
                 return when {
                     !unchanged -> async(parseDispatcher) { parseBook(id, file, seriesId, old, scanTime) }
                     old!!.seriesId == seriesId -> CompletableDeferred(old)
@@ -177,8 +185,10 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
             }
         }
         if (pending.isNotEmpty()) dao.upsertBooks(pending)
+        // 只改这一列：不能拿扫描开始时的整行写回去，这期间用户可能正在读书、进度已经往前走了
+        if (fingerprints.isNotEmpty()) dao.saveFingerprints(fingerprints)
 
-        // 3. 收尾：删除消失的书、重建 Series、清理孤儿封面
+        // 3. 收尾：消失的书（改名 / 移动过的把阅读状态接到新文件上）、重建 Series、清理孤儿封面
         val removed = existing.keys - seen
         dao.finishScan(removed.toList(), seriesRows)
         val keep = HashSet<String>()
@@ -187,6 +197,24 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
         coverDir.listFiles()?.forEach { if (it.path !in keep && !it.name.startsWith(".")) it.delete() }
         thumbVersionMarker.createNewFile()
     }
+
+    private suspend fun restoreBackup(root: Uri) {
+        runCatching {
+            val json = LibraryFiles.read(context, root, Backup.FILE_NAME) ?: return
+            val backup = Backup.parse(json)
+            dao.restore(backup)
+            Log.i(TAG, "restored backup: ${backup.books.size} books, ${backup.highlights.size} highlights")
+        }.onFailure {
+            // 读不懂的备份挪到一边，别让之后的新备份把它盖掉
+            Log.w(TAG, "backup unreadable", it)
+            runCatching {
+                LibraryFiles.find(context, root, Backup.FILE_NAME)
+                    ?.let { f -> DocumentsContract.renameDocument(context.contentResolver, f, "MoanBackup-${System.currentTimeMillis()}.json") }
+            }
+        }
+    }
+
+    private fun fingerprintOf(uri: Uri): String = runCatching { openZip(context, uri).use { it.fingerprint() } }.getOrDefault("")
 
     private fun collectSeries(root: Uri, dirId: String, into: FoundSeries, topLevel: Boolean) {
         listChildren(root, dirId) { docId, name, mime, modified, size ->
@@ -219,8 +247,10 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
     private fun parseBook(id: String, file: FoundFile, seriesId: String?, old: Book?, scanTime: Long): Book {
         var meta: EpubMeta? = null
         var coverPath: String? = null
+        var fingerprint = ""
         try {
             openZip(context, file.uri).use { zip ->
+                fingerprint = zip.fingerprint()
                 meta = EpubMetaParser.parse(zip)
                 val entry = meta?.coverEntry?.let(zip.entries::get)
                 if (entry != null) {
@@ -251,6 +281,7 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
             lastOpenedAt = old?.lastOpenedAt,
             progress = old?.progress,
             addedAt = if (old != null) old.addedAt else scanTime,   // 原地换了内容的书不算新加入
+            fingerprint = fingerprint,
         )
     }
 

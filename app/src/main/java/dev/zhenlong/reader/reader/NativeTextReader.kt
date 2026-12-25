@@ -1,6 +1,7 @@
 package dev.zhenlong.reader.reader
 
 import android.provider.DocumentsContract
+import android.text.Spanned
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,7 +23,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -50,8 +50,10 @@ import dev.zhenlong.reader.data.BookKind
 import dev.zhenlong.reader.data.Highlight
 import dev.zhenlong.reader.dict.Lookup
 import dev.zhenlong.reader.reader.text.Caret
+import dev.zhenlong.reader.reader.text.LinkSpan
 import dev.zhenlong.reader.reader.text.Mark
 import dev.zhenlong.reader.reader.text.Spot
+import dev.zhenlong.reader.reader.text.TextPage
 import dev.zhenlong.reader.ui.launchOrToast
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -68,12 +70,15 @@ private const val MARGIN_UNIT_DP = 30
 /** 点查过的词时，字的四周放宽多少也算点中（再宽就抢了翻页的点按）。 */
 private val LookupTapSlop = 6.dp
 
+/** 注号四周放宽多少也算点中：上标的「1」只有几个 dp 宽。 */
+private val FootnoteTapSlop = 10.dp
+
 /** 一次按下最后成了什么：点按、拖动（翻页的滑动）、长按（开始选字）。 */
 private enum class Press { TAP, DRAG, LONG }
 
 /**
  * 文字书（原生排版）：整页画在 Canvas 上。操作和漫画一致：点左右两侧 = 下一页，右滑 = 上一页，
- * 点中间 = 工具条，音量键翻页；另外正文里的链接（脚注、书内目录）可点，返回键回到来处。
+ * 点中间 = 工具条，音量键翻页；另外正文里的链接可点：注号弹小窗看注释，其余跳过去；凡是跳走的，返回键回到来处（[JumpTrail]）。
  *
  * 划线（用户 2026-11-02，仿 Kobo）：长按选中一个词，按住拖动往两边扩；松手弹出颜色条，点颜色划上。
  * 松手后选区两端有把手，拖把手可以再调。长按已有的划线 = 改色 / 删除。选区不跨页。点按始终还是翻页。
@@ -81,7 +86,7 @@ private enum class Press { TAP, DRAG, LONG }
  * 以后点一下就重看释义（用户 2026-12-23），也进划线列表和导出文本。
  */
 @Composable
-internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, onBack: () -> Unit) {
+internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, onBack: () -> Unit, onNextVolume: () -> Unit) {
     val activity = LocalContext.current as MainActivity
     val density = LocalDensity.current
     val style by vm.textStyle.collectAsStateWithLifecycle()
@@ -90,6 +95,13 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
     val highlights by vm.highlights.collectAsStateWithLifecycle()
     val pageNow by rememberUpdatedState(page)
     var chrome by remember { mutableStateOf<Chrome>(Chrome.Hidden) }
+    // 从目录页跳转：目录一直盖着，新的一页排好了才揭开（先收目录会闪一下旧的那页）；
+    // 在组合里当场收，和新页同一帧（放进 LaunchedEffect 会先画一帧进度条动了的目录），墨水屏只刷一次
+    var jumpingFrom by remember { mutableStateOf<TextPage?>(null) }
+    if (jumpingFrom != null && jumpingFrom !== page) {
+        jumpingFrom = null
+        chrome = Chrome.Hidden
+    }
     val chromeNow by rememberUpdatedState(chrome)
     var selection by remember { mutableStateOf<Selection?>(null) }
     val selectionNow by rememberUpdatedState(selection)
@@ -104,12 +116,18 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
     // 查词小窗跟着选区走：选区变了 / 没了（点外面、返回、翻页）就不显示
     var lookup by remember { mutableStateOf<LookupResult?>(null) }
     val shownLookup = lookup?.takeIf { it.selection == selection }
+    // 脚注小窗：只属于弹出它的那一页，点外面 / 返回 / 翻页就收
+    var note by remember { mutableStateOf<NoteResult?>(null) }
+    val noteNow by rememberUpdatedState(note)
     val pickFontsFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) vm.setFontsFolder(uri)
     }
 
     // 换了页（翻页、重排）选区就作废
-    LaunchedEffect(page) { selection = null }
+    LaunchedEffect(page) {
+        selection = null
+        note = null
+    }
 
     val exit = {
         vm.flush()
@@ -118,11 +136,16 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
     fun turn(forward: Boolean) {
         if (chromeNow != Chrome.Hidden) chrome = Chrome.Hidden
         selection = null
-        ready.text.turn(forward)
+        note = null
+        if (!ready.text.turn(forward)) onNextVolume()
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.flush() }
     BackHandler {
+        if (note != null) {
+            note = null
+            return@BackHandler
+        }
         if (selection != null) {
             selection = null
             return@BackHandler
@@ -134,8 +157,9 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
         }
     }
     DisposableEffect(Unit) {
-        activity.pageKeyHandler = ::turn
-        onDispose { activity.pageKeyHandler = null }
+        val keys: (Boolean) -> Unit = { turn(it) }
+        activity.takePageKeys(keys)
+        onDispose { activity.releasePageKeys(keys) }
     }
 
     val margins = PaddingValues(
@@ -164,8 +188,29 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
         }
     }
 
+    /** 点了链接：注号就在旁边弹出注释（用户 2026-12-25），其余的跳过去。 */
+    fun follow(link: LinkSpan) {
+        val p = pageNow ?: return
+        scope.launch {
+            val text = ready.text.footnote(p.layout, link)
+            if (pageNow?.layout !== p.layout || pageNow?.page != p.page || chromeNow != Chrome.Hidden) return@launch
+            if (text == null) {
+                note = null
+                ready.text.follow(link)
+                return@launch
+            }
+            val body = p.layout.content.text as Spanned
+            val start = body.getSpanStart(link)
+            val end = body.getSpanEnd(link)
+            note = NoteResult(Selection(p.layout, p.page, start until end, start, end), text)
+        }
+    }
+
     fun onTap(at: Offset, width: Int, pagePoint: Offset) {
-        val link = pageNow?.let { p -> p.layout.linkAt(p.page, pagePoint.x, pagePoint.y) }
+        val link = pageNow?.let { p ->
+            p.layout.linkAt(p.page, pagePoint.x, pagePoint.y)
+                ?: p.layout.footnoteNear(p.page, pagePoint.x, pagePoint.y, with(density) { FootnoteTapSlop.toPx() })
+        }
         val looked = pageNow?.takeIf { chromeNow == Chrome.Hidden && link == null }?.let { p ->
             val document = ready.text.documentOf(p.chapter)
             val slop = with(density) { LookupTapSlop.toPx() }
@@ -174,11 +219,16 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
             }
         }
         when {
+            // 脚注小窗开着：点另一个注号 = 换成它，点别处（包括原来那个注号）= 收起
+            noteNow != null -> {
+                val start = link?.let { l -> (pageNow?.layout?.content?.text as? Spanned)?.getSpanStart(l) }
+                if (link == null || start == noteNow?.selection?.start) note = null else follow(link)
+            }
             // 小窗开着时点另一个查过的词 = 换成它；点的就是这个词 = 关掉
             looked != null && selectionNow.let { it == null || it.start != looked.startOffset || it.end != looked.endOffset } -> reopen(looked)
             selectionNow != null -> selection = null
             chromeNow != Chrome.Hidden -> chrome = Chrome.Hidden
-            link != null -> ready.text.follow(link)
+            link != null -> follow(link)
             at.x < width / 3f || at.x > width * 2 / 3f -> turn(forward = true)
             else -> chrome = Chrome.Bars()
         }
@@ -187,6 +237,7 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
     /** 长按：按在已有划线上 = 选中它（改色 / 删除）；否则选中按住的那个词，开始一段新选区。 */
     fun onLongPress(pagePoint: Offset): Boolean {
         selection = null
+        note = null
         lookup = null   // 不清的话，刚点开看过的词再长按，新选区和上次的一样，弹出来的又是小窗而不是颜色条
         if (chromeNow != Chrome.Hidden) {
             chrome = Chrome.Hidden
@@ -332,9 +383,11 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
                 p?.let { drawIntoCanvas { c -> it.layout.draw(c.nativeCanvas, it.page, style.emboldenEm) } }
             }
         }
-        PageFooter(page?.let { PageInfo(it.bookPage, it.bookPages) }, style.showFooter)
+        // 正文没出来之前不写页脚：否则开书时先出一行时间、再出正文，多刷一次
+        PageFooter(page?.let { PageInfo(it.bookPage, it.bookPages) }, style.showFooter && page != null)
     }
 
+    note?.takeIf { n -> page.let { it != null && it.layout === n.selection.layout && it.page == n.selection.page } }?.let { NotePopup(it, margins) }
     if (shownLookup != null) {
         DictionaryPopup(shownLookup, margins)
     } else {
@@ -386,18 +439,17 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
             onToc = { chrome = Chrome.Toc },
         )
         Chrome.Toc -> {
-            val entries by produceState<List<TocEntry>?>(null) { value = vm.loadToc() }
+            val entries = remember(ready) { tocEntries(ready.toc) }
             val items = remember(shownHighlights) {
                 shownHighlights.mapNotNull { h -> ready.text.chapterOf(h.document)?.let { HighlightEntry(h, it, ready.text.titleOf(it)) } }
                     .sortedWith(compareBy({ it.chapter }, { it.highlight.startOffset }))
             }
             val current = remember(entries) {
                 val here = page ?: return@remember -1
-                currentTocIndex(entries.orEmpty(), tocPosition(here.chapter, here.offset)) { entry ->
-                    val url = entry.link.url()
-                    val chapter = url.removeFragment().path?.let(ready.text::chapterOf) ?: return@currentTocIndex null
+                currentTocIndex(entries, tocPosition(here.chapter, here.offset)) { entry ->
+                    val chapter = entry.document?.let(ready.text::chapterOf) ?: return@currentTocIndex null
                     // 只有当前章排过版、知道锚点在哪儿；别的章算章首就够分先后
-                    val offset = if (chapter == here.chapter) url.fragment?.let { here.layout.content.anchors[it] } ?: 0 else 0
+                    val offset = if (chapter == here.chapter) entry.fragment?.let { here.layout.content.anchors[it] } ?: 0 else 0
                     tocPosition(chapter, offset)
                 }
             }
@@ -405,21 +457,20 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
                 entries = entries,
                 current = current,
                 onBack = { chrome = Chrome.Bars() },
-                onPick = { link ->
-                    chrome = Chrome.Hidden
-                    val url = link.url()
-                    url.removeFragment().path?.let(ready.text::chapterOf)?.let { chapter ->
-                        ready.text.go(chapter, url.fragment?.let { Spot.Anchor(it) } ?: Spot.Offset(0))
+                onPick = { entry ->
+                    entry.document?.let(ready.text::chapterOf)?.let { chapter ->
+                        jumpingFrom = page
+                        ready.text.jump(chapter, entry.fragment?.let { Spot.Anchor(it) } ?: Spot.Offset(0))
                     }
                 },
                 highlights = items,
                 onPickHighlight = { item ->
-                    chrome = Chrome.Hidden
-                    ready.text.go(item.chapter, Spot.Offset(item.highlight.startOffset))
+                    jumpingFrom = page
+                    ready.text.jump(item.chapter, Spot.Offset(item.highlight.startOffset))
                 },
                 progress = page?.let { PageInfo(it.bookPage, it.bookPages) },
                 onSeek = { p ->
-                    chrome = Chrome.Hidden
+                    jumpingFrom = page
                     ready.text.seek(p)
                 },
             )

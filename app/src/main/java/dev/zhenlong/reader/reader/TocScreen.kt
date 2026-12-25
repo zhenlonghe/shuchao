@@ -56,7 +56,6 @@ import dev.zhenlong.reader.ui.TitleBar
 import dev.zhenlong.reader.ui.PageScrollbar
 import dev.zhenlong.reader.ui.ScreenMargin
 import dev.zhenlong.reader.ui.verticalPageSwipe
-import org.readium.r2.shared.publication.Link
 
 // 行高是下限：一屏放得下几行定了之后，余下的高度均分给每一行，列表正好铺到页脚，不在底下空一截
 // 行高 ≈ 2.5 倍字号：像书里的目录页那样一屏读得下一大段；整行可点，竖向 42dp 够手指
@@ -82,9 +81,9 @@ internal class HighlightEntry(val highlight: Highlight, val chapter: Int, val ch
  */
 @Composable
 internal fun TocScreen(
-    entries: List<TocEntry>?,
+    entries: List<TocEntry>,
     onBack: () -> Unit,
-    onPick: (Link) -> Unit,
+    onPick: (TocEntry) -> Unit,
     current: Int = -1,
     highlights: List<HighlightEntry>? = null,
     onPickHighlight: (HighlightEntry) -> Unit = {},
@@ -110,8 +109,7 @@ internal fun TocScreen(
 }
 
 @Composable
-private fun TocList(entries: List<TocEntry>?, current: Int, onPick: (Link) -> Unit) {
-    if (entries == null) return   // 还在解析
+private fun TocList(entries: List<TocEntry>, current: Int, onPick: (TocEntry) -> Unit) {
     if (entries.isEmpty()) {
         Empty("这本书没有目录")
         return
@@ -119,12 +117,12 @@ private fun TocList(entries: List<TocEntry>?, current: Int, onPick: (Link) -> Un
     PagedList(entries.size, RowHeight, initialIndex = current) { i, height ->
         val entry = entries[i]
         Box(
-            Modifier.fillMaxWidth().height(height).clickable { onPick(entry.link) }
+            Modifier.fillMaxWidth().height(height).clickable { onPick(entry) }
                 .padding(start = ScreenMargin + Indent * entry.depth, end = ScreenMargin),
             contentAlignment = Alignment.CenterStart,
         ) {
             Text(
-                entry.link.title.orEmpty(),
+                entry.title,
                 fontSize = 17.sp,
                 fontWeight = if (i == current) FontWeight.Bold else null,
                 maxLines = 1,

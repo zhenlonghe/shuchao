@@ -20,6 +20,7 @@ import dev.zhenlong.reader.reader.text.Spot
 import dev.zhenlong.reader.reader.text.TextEngine
 import dev.zhenlong.reader.reader.text.TextParams
 import dev.zhenlong.reader.scan.EpubMetaParser
+import dev.zhenlong.reader.scan.TocItem
 import dev.zhenlong.reader.scan.ZipReader
 import dev.zhenlong.reader.scan.openZip
 import kotlinx.coroutines.Dispatchers
@@ -37,10 +38,13 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.readium.r2.shared.util.Url
 
+/** 导航参数：这本是从上一卷的最后一页接着翻过来的。 */
+const val ARG_NEXT_VOLUME = "next"
+
 sealed interface HostState {
     data object Loading : HostState
     data object Failed : HostState
-    class Ready(val book: Book, val manga: MangaSession, val text: TextEngine) : HostState
+    class Ready(val book: Book, val manga: MangaSession, val text: TextEngine, val toc: List<TocItem>) : HostState
 }
 
 /**
@@ -52,6 +56,7 @@ class ReaderHostViewModel(app: Application, savedState: SavedStateHandle) : Andr
     private val reader = app as ReaderApp
     private val dao = reader.db.dao()
     val bookId: String = checkNotNull(savedState["bookId"])
+    private val nextVolume = savedState[ARG_NEXT_VOLUME] ?: false
     private val createdAt = SystemClock.uptimeMillis()
 
     private val _state = MutableStateFlow<HostState>(HostState.Loading)
@@ -106,7 +111,7 @@ class ReaderHostViewModel(app: Application, savedState: SavedStateHandle) : Andr
         val book = dao.book(bookId) ?: return HostState.Failed
         return try {
             val zip = openZip(reader, Uri.parse(book.fileUri)).also { this.zip = it }
-            val spine = EpubMetaParser.parseSpine(zip)?.takeIf { it.documents.isNotEmpty() } ?: error("no spine")
+            val (spine, toc) = EpubMetaParser.parseStructure(zip)?.takeIf { it.first.documents.isNotEmpty() } ?: error("no spine")
             val manga = MangaSession(zip, spine.documents)
 
             val detected = when {
@@ -119,16 +124,17 @@ class ReaderHostViewModel(app: Application, savedState: SavedStateHandle) : Andr
             if (detected != book.kind) dao.saveKind(bookId, detected)
             _mode.value = book.kindOverride ?: detected
 
-            target = (book.pageIndex ?: chapterOf(book.locatorJson, manga) ?: 0).coerceIn(0, manga.pageCount - 1)
+            // 从上一卷接着翻过来的：这一卷早就读完了就从头开始，不然一进来又是最后一页；读到一半的照常续读
+            val restart = nextVolume && (book.progress ?: 0f) >= FINISHED
+            target = if (restart) 0 else (book.pageIndex ?: chapterOf(book.locatorJson, manga) ?: 0).coerceIn(0, manga.pageCount - 1)
 
             cjkBook = isCjkBook(spine.language, book.title)
             _fonts.value = reader.settings.filterNotNull().first().fontsFolderUri?.let { listUserFonts(reader, Uri.parse(it)) }.orEmpty()
             val estimator = PageEstimator(spine.documents.map { zip.entries[it]?.size ?: 0L })
-            // 目录里每个文档的第一条标题：章首当标题排、页脚写章名。坏目录不影响开书
-            val toc = runCatching { EpubMetaParser.parseToc(zip) }.getOrDefault(emptyList())
+            // 目录里每个文档的第一条标题：章首当标题排、页眉写章名
             val titles = spine.documents.map { doc -> toc.firstOrNull { it.document == doc }?.title }
-            val text = TextEngine(viewModelScope, zip, spine.documents, titles, estimator, target, startSpot(book.locatorJson), spine.language)
-            HostState.Ready(book, manga, text)
+            val text = TextEngine(viewModelScope, zip, spine.documents, titles, estimator, target, if (restart) Spot.Offset(0) else startSpot(book.locatorJson), spine.language)
+            HostState.Ready(book, manga, text, toc)
         } catch (e: Exception) {
             Log.w(TAG, "cannot open ${book.fileName}", e)
             HostState.Failed
@@ -167,6 +173,8 @@ class ReaderHostViewModel(app: Application, savedState: SavedStateHandle) : Andr
                 BookKind.MANGA -> null
             } ?: 0.0
             if (from != BookKind.WEB) saveNow()   // 「原版」一创建就读库里的位置，先落库再切；它自己的进度它自己存
+            trail.clear()
+            ready.text.forgetJumps()
             if (chapter != null) {
                 target = chapter
                 _page.value = null
@@ -291,7 +299,37 @@ class ReaderHostViewModel(app: Application, savedState: SavedStateHandle) : Andr
         load()
     }
 
-    fun turn(forward: Boolean) = go(target + if (forward) 1 else -1)
+    private val trail = JumpTrail<Int>()   // 跳走前的页（目录、进度条）
+
+    /** @return false = 已经是最后一页，往后没有了 */
+    fun turn(forward: Boolean): Boolean {
+        val manga = (_state.value as? HostState.Ready)?.manga ?: return true
+        if (forward && target >= manga.pageCount - 1) return _page.value?.index != target   // 最后一页还没显示出来时不算
+        trail.turned()
+        go(target + if (forward) 1 else -1)
+        return true
+    }
+
+    /** 跳到别处：记住来处，返回键回去。 */
+    fun jump(index: Int) {
+        if (index != target) trail.leave(target)
+        go(index)
+    }
+
+    /** @return 是否有「来处」可回 */
+    fun back(): Boolean {
+        go(trail.back() ?: return false)
+        return true
+    }
+
+    private var nextVolumeTaken = false
+
+    /** 同一套里的下一卷（卷序同书架，移出书架的跳过）；没有 = null。只给一次：连点几下不会跳过一卷。 */
+    fun takeNextVolume(): String? {
+        if (nextVolumeTaken) return null
+        val book = (_state.value as? HostState.Ready)?.book ?: return null
+        return reader.library.value?.volumeAfter(book)?.also { nextVolumeTaken = true }
+    }
 
     fun go(index: Int) {
         val manga = (_state.value as? HostState.Ready)?.manga ?: return
@@ -399,15 +437,6 @@ class ReaderHostViewModel(app: Application, savedState: SavedStateHandle) : Andr
         viewModelScope.launch { reader.prefs.setReaderStyle(BookKind.MANGA, style) }
     }
 
-    /** 漫画的目录不常用：点开时才让 Readium 解析一次。 */
-    internal suspend fun loadToc(): List<TocEntry> = withContext(Dispatchers.IO) {
-        val book = (_state.value as? HostState.Ready)?.book ?: return@withContext emptyList()
-        runCatching {
-            val opened = openPublication(reader, book.fileUri)
-            try { flattenToc(opened.publication.tableOfContents) } finally { opened.publication.close() }
-        }.getOrDefault(emptyList())
-    }
-
     override fun onCleared() {
         flush()
         zip?.close()
@@ -419,5 +448,6 @@ class ReaderHostViewModel(app: Application, savedState: SavedStateHandle) : Andr
         const val LAYOUT_VERSION = 5
         const val BASE_TEXT_SP = 16f   // 字号滑块 1.0 档；和之前 Readium 的默认字号一致
         const val SAVE_DEBOUNCE_MS = 1_000L
+        const val FINISHED = 0.999f
     }
 }

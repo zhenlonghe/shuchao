@@ -85,6 +85,13 @@ class Library(books: List<Book>, series: List<Series>, marks: List<ShelfMark> = 
         bySeries = series.associate { s -> s.id to grouped[s.id].orEmpty().map { ShelfItem.Single(it) } }
     }
 
+    /** 同一套里 [book] 的下一卷；单本 / 最后一卷 = null。 */
+    fun volumeAfter(book: Book): String? {
+        val volumes = bySeries[book.seriesId ?: return null].orEmpty()
+        val at = volumes.indexOfFirst { it.key == book.id }
+        return if (at < 0) null else volumes.getOrNull(at + 1)?.key
+    }
+
     /** 这本书现在不在书架上：自己被移出，或者它所在的那一套被移出。 */
     fun isHidden(book: Book): Boolean = book.id in hidden || book.seriesId in hidden
 }

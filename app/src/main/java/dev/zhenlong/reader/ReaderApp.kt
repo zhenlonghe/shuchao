@@ -3,7 +3,10 @@ package dev.zhenlong.reader
 import android.app.Application
 import android.net.Uri
 import android.os.SystemClock
+import android.util.Log
 import dev.zhenlong.reader.data.AppDatabase
+import dev.zhenlong.reader.data.Backup
+import dev.zhenlong.reader.data.LibraryFiles
 import dev.zhenlong.reader.data.HighlightExport
 import dev.zhenlong.reader.data.Library
 import dev.zhenlong.reader.data.Prefs
@@ -112,7 +115,8 @@ class ReaderApp : Application() {
         // 缩略图的处理方式升级过：这一次启动把全库重扫一遍（≈ 9s，书架上显示「正在扫描」），之后不再触发
         appScope.launch {
             val root = settings.first { it != null }?.libraryRootUri ?: return@launch
-            if (withContext(Dispatchers.IO) { scanner.thumbnailsOutdated() }) startScan(Uri.parse(root))
+            // 书还没有内容指纹（升级到 v8）同理：增量扫一次补上，之后改名 / 移动才认得出来
+            if (withContext(Dispatchers.IO) { scanner.thumbnailsOutdated() || db.dao().fingerprintsMissing() }) startScan(Uri.parse(root))
         }
         exportHighlightsOnChange()
     }
@@ -149,6 +153,11 @@ class ReaderApp : Application() {
                     val text = HighlightExport.format(highlights, books, times)
                     // 一条划线都没有、文件也不存在时不新建空文件
                     highlightExportBlocked.value = !HighlightExport.write(this@ReaderApp, Uri.parse(root), text, createIfMissing = highlights.isNotEmpty())
+                    // 同一时机把阅读状态整份备份到书库里（重装后自动恢复）；写不进去和划线是同一个原因，上面已经提示了
+                    runCatching {
+                        val backup = db.dao().backup()
+                        if (!backup.isBlank) LibraryFiles.write(this@ReaderApp, Uri.parse(root), Backup.FILE_NAME, "application/json", backup.toJson())
+                    }.onFailure { Log.w("Backup", "backup failed", it) }
                 }
         }
     }

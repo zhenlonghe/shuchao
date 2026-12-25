@@ -21,10 +21,14 @@ class ZipReader(private val channel: FileChannel, private val owner: Closeable? 
         val method: Int,
         val compressedSize: Long,
         val size: Long,
+        val crc: Long,
         internal val headerOffset: Long,
     )
 
     val entries: Map<String, Entry> = readCentralDirectory()
+
+    /** 内容指纹：所有条目的名字 + 大小 + CRC。只看中央目录、不读正文，两个文件一样 = 是同一本书。 */
+    fun fingerprint(): String = shortId(entries.values.joinToString("\n") { "${it.name}|${it.size}|${it.crc}" })
 
     fun open(entry: Entry): InputStream {
         val header = readFully(entry.headerOffset, 30)
@@ -82,6 +86,7 @@ class ZipReader(private val channel: FileChannel, private val owner: Closeable? 
                 method = cd.u16(p + 10),
                 compressedSize = cd.u32(p + 20),
                 size = cd.u32(p + 24),
+                crc = cd.u32(p + 16),
                 headerOffset = cd.u32(p + 42),
             )
             p += 46 + nameLen + cd.u16(p + 30) + cd.u16(p + 32)

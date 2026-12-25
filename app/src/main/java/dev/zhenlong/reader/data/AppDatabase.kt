@@ -79,7 +79,7 @@ interface LibraryDao {
         saveAddedAt(bookId, now)
     }
 
-    /** 从书库文件夹里删掉之后：书、套、置顶 / 移出记录一起清掉。划线照旧保留（同 [clearAll]）。 */
+    /** 从书库文件夹里删掉之后：书、套、置顶 / 移出记录一起清掉。划线照旧保留。 */
     @Transaction
     suspend fun forgetDeleted(bookIds: List<String>, seriesId: String?) {
         bookIds.chunked(500).forEach { deleteBooks(it) }
@@ -98,12 +98,107 @@ interface LibraryDao {
     @Query("DELETE FROM Book")
     suspend fun clearBooks()
 
-    /** 扫描收尾：删掉消失的书，整表替换 Series（Series 无用户状态，可整体重建）。 */
+    /**
+     * 扫描收尾：消失的书挪进 [LostBook]，整表替换 Series（Series 无用户状态，可整体重建），
+     * 再给消失的书在现有的书里找同一本，找到就把阅读状态接过去。一个事务：中途被杀不会只做一半。
+     */
     @Transaction
     suspend fun finishScan(removedBookIds: List<String>, series: List<Series>) {
-        removedBookIds.chunked(500).forEach { deleteBooks(it) }
+        for (ids in removedBookIds.chunked(500)) {
+            upsertLost(booksByIds(ids).map { it.toLost() })
+            deleteBooks(ids)
+        }
         clearSeries()
         upsertSeries(series)
+        val lost = lostBooks()
+        if (lost.isEmpty()) return
+        val removed = removedBookIds.toHashSet()
+        val seriesIds = series.mapTo(HashSet()) { it.id }
+        for ((from, to) in matchLost(lost, allBooks())) adopt(from, to, justMoved = from.id in removed, seriesIds)
+    }
+
+    /** 把 [from] 的阅读状态接到 [to] 上。两边都读过：进度取最近读的那份，划线和时长合在一起。 */
+    private suspend fun adopt(from: LostBook, to: Book, justMoved: Boolean, seriesIds: kotlin.collections.Set<String>) {
+        if (from.lastOpenedAt != null && from.lastOpenedAt > (to.lastOpenedAt ?: Long.MIN_VALUE)) {
+            saveReadState(to.id, from.kind, from.kindOverride, from.locatorJson, from.pageIndex, from.pageCount, from.lastOpenedAt, from.progress)
+        }
+        if (justMoved) restoreAddedAt(to.id, from.addedAt)   // 只是换了地方，不算新加入
+        if (from.id != to.id) {
+            moveHighlights(from.id, to.id)
+            readingDaysOf(from.id).forEach { addReading(to.id, it.day, it.seconds) }
+            deleteReadingDays(from.id)
+            moveShelfMark(from.id, to.id)
+        }
+        // 整个文件夹改了名：套的置顶 / 移出也跟过去
+        if (from.seriesId != null && to.seriesId != null && from.seriesId != to.seriesId && from.seriesId !in seriesIds) moveShelfMark(from.seriesId, to.seriesId)
+        deleteLost(from.id)
+    }
+
+    @Query("SELECT * FROM LostBook")
+    suspend fun lostBooks(): List<LostBook>
+
+    @Upsert
+    suspend fun upsertLost(books: List<LostBook>)
+
+    @Query("DELETE FROM LostBook WHERE id = :id")
+    suspend fun deleteLost(id: String)
+
+    @Query(
+        "UPDATE Book SET kind = :kind, kindOverride = :kindOverride, locatorJson = :locatorJson, pageIndex = :pageIndex, pageCount = :pageCount, " +
+            "lastOpenedAt = :lastOpenedAt, progress = :progress WHERE id = :id",
+    )
+    suspend fun saveReadState(id: String, kind: BookKind, kindOverride: BookKind?, locatorJson: String?, pageIndex: Int?, pageCount: Int?, lastOpenedAt: Long, progress: Float?)
+
+    @Query("UPDATE Book SET addedAt = :addedAt WHERE id = :id")
+    suspend fun restoreAddedAt(id: String, addedAt: Long?)
+
+    @Query("UPDATE Highlight SET bookId = :to WHERE bookId = :from")
+    suspend fun moveHighlights(from: String, to: String)
+
+    @Query("SELECT * FROM ReadingDay WHERE bookId = :bookId")
+    suspend fun readingDaysOf(bookId: String): List<ReadingDay>
+
+    @Query("DELETE FROM ReadingDay WHERE bookId = :bookId")
+    suspend fun deleteReadingDays(bookId: String)
+
+    @Query("UPDATE OR REPLACE ShelfMark SET `key` = :to WHERE `key` = :from")
+    suspend fun moveShelfMark(from: String, to: String)
+
+    @Query("UPDATE Book SET fingerprint = :fingerprint WHERE id = :id")
+    suspend fun saveFingerprint(id: String, fingerprint: String)
+
+    @Transaction
+    suspend fun saveFingerprints(byId: Map<String, String>) = byId.forEach { (id, f) -> saveFingerprint(id, f) }
+
+    /** 有没有书还没算过内容指纹（升级后第一次启动）。 */
+    @Query("SELECT EXISTS (SELECT 1 FROM Book WHERE fingerprint IS NULL)")
+    suspend fun fingerprintsMissing(): Boolean
+
+    /** 一点阅读记录都没有：只有这时才从备份恢复。 */
+    @Query(
+        "SELECT NOT EXISTS (SELECT 1 FROM Book WHERE lastOpenedAt IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM Highlight) AND " +
+            "NOT EXISTS (SELECT 1 FROM ReadingDay) AND NOT EXISTS (SELECT 1 FROM ShelfMark) AND NOT EXISTS (SELECT 1 FROM LostBook)",
+    )
+    suspend fun hasNoUserState(): Boolean
+
+    @Query("SELECT * FROM ShelfMark")
+    suspend fun shelfMarks(): List<ShelfMark>
+
+    @Query("SELECT * FROM ReadingDay")
+    suspend fun readingDays(): List<ReadingDay>
+
+    @Query("SELECT * FROM Highlight ORDER BY createdAt")
+    suspend fun allHighlights(): List<Highlight>
+
+    @Transaction
+    suspend fun backup(): Backup = Backup.of(allBooks(), lostBooks(), allHighlights(), readingDays(), shelfMarks())
+
+    @Transaction
+    suspend fun restore(backup: Backup) {
+        upsertLost(backup.books)
+        backup.highlights.forEach { insertHighlight(it) }
+        backup.days.forEach { addReading(it.bookId, it.day, it.seconds) }
+        backup.marks.forEach { upsertShelfMark(it) }
     }
 
     @Query("SELECT * FROM Highlight WHERE bookId = :bookId ORDER BY id")   // 定序：后划的画在上面、长按先命中它
@@ -133,7 +228,7 @@ interface LibraryDao {
     }
 }
 
-@Database(entities = [Book::class, Series::class, Highlight::class, ShelfMark::class, ReadingDay::class], version = 7, exportSchema = false)
+@Database(entities = [Book::class, Series::class, Highlight::class, ShelfMark::class, ReadingDay::class, LostBook::class], version = 8, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): LibraryDao
 
@@ -185,8 +280,20 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v8：内容指纹 + 消失的书（改名 / 移动后接回阅读状态）。 */
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE Book ADD COLUMN fingerprint TEXT")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `LostBook` (`id` TEXT NOT NULL, `fingerprint` TEXT, `lastModified` INTEGER NOT NULL, `size` INTEGER NOT NULL, " +
+                        "`seriesId` TEXT, `title` TEXT NOT NULL, `kind` TEXT NOT NULL, `kindOverride` TEXT, `locatorJson` TEXT, `pageIndex` INTEGER, " +
+                        "`pageCount` INTEGER, `lastOpenedAt` INTEGER, `progress` REAL, `addedAt` INTEGER, PRIMARY KEY(`id`))",
+                )
+            }
+        }
+
         fun open(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "library.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build()
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8).build()
     }
 }

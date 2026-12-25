@@ -8,9 +8,12 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import dev.zhenlong.reader.reader.ARG_NEXT_VOLUME
 import dev.zhenlong.reader.reader.ReaderScreen
 import dev.zhenlong.reader.ui.InkTheme
 import dev.zhenlong.reader.ui.SettingsScreen
@@ -23,6 +26,19 @@ class MainActivity : FragmentActivity() {
 
     /** 阅读器在前台时接管音量键 / 翻页键；参数 true = 下一页。 */
     var pageKeyHandler: ((forward: Boolean) -> Unit)? = null
+        private set
+
+    fun takePageKeys(handler: (Boolean) -> Unit) {
+        pageKeyHandler = handler
+    }
+
+    /** 只收回自己的：直接换到下一卷时，新阅读页接管可能早于旧阅读页离开。 */
+    fun releasePageKeys(handler: (Boolean) -> Unit) {
+        if (pageKeyHandler === handler) pageKeyHandler = null
+    }
+
+    /** 现在有几个阅读页要全屏（换卷的一瞬间是两个）；归零才还原状态栏。 */
+    var immersivePages = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // 不恢复旧状态：进程被杀后 FragmentManager 会在书还没重新打开时就去重建 Readium 的 Fragment 而崩溃。
@@ -54,7 +70,16 @@ class MainActivity : FragmentActivity() {
                     composable("stats/{bookId}") { entry ->
                         BookStatsScreen(checkNotNull(entry.arguments?.getString("bookId")), onBack = { nav.popBackStack() })
                     }
-                    composable("reader/{bookId}") { ReaderScreen(onBack = { nav.popBackStack() }) }
+                    composable(
+                        "reader/{bookId}?$ARG_NEXT_VOLUME={$ARG_NEXT_VOLUME}",
+                        arguments = listOf(navArgument(ARG_NEXT_VOLUME) { type = NavType.BoolType; defaultValue = false }),
+                    ) {
+                        ReaderScreen(
+                            onBack = { nav.popBackStack() },
+                            // 换掉当前这一页而不是叠上去：返回键仍然直接回书架
+                            onNextVolume = { nav.navigate("reader/$it?$ARG_NEXT_VOLUME=true") { popUpTo("shelf") } },
+                        )
+                    }
                 }
             }
         }

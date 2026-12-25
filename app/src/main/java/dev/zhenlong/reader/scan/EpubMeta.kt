@@ -19,18 +19,21 @@ data class EpubMeta(
  */
 data class EpubSpine(val documents: List<String>, val fixedLayout: Boolean, val language: String? = null)
 
-/** 目录里的一条：标题 + 指向的章节文档（ZIP 条目名，不带片段）。 */
-data class TocItem(val title: String, val document: String)
+/** 目录里的一条：标题 + 指向的章节文档（ZIP 条目名）+ 文档内的锚点（没有 = null）+ 层级（顶层 = 0）。 */
+data class TocItem(val title: String, val document: String, val fragment: String? = null, val depth: Int = 0)
 
 object EpubMetaParser {
 
     fun parse(zip: ZipReader): EpubMeta? = readOpf(zip)?.let { (opf, path) -> parseOpf(opf, path) }
 
-    fun parseSpine(zip: ZipReader): EpubSpine? = readOpf(zip)?.let { (opf, path) -> parseSpine(opf, path) }
+    /** 开书要的两样：阅读顺序 + 目录（OPF 只解析一次）。坏目录不影响开书，当作没有目录。 */
+    fun parseStructure(zip: ZipReader): Pair<EpubSpine, List<TocItem>>? = readOpf(zip)?.let { (opf, path) ->
+        parseSpine(opf, path) to runCatching { parseToc(opf, path, zip) }.getOrDefault(emptyList())
+    }
 
     /**
      * 目录（EPUB 3 的 nav 文档优先，其次 EPUB 2 的 NCX），按目录顺序。几毫秒，不经 Readium。
-     * 文字引擎用它认章标题、页脚写章名；解析失败 / 没有目录 = 空列表。
+     * 文字引擎用它认章标题、页眉写章名，目录页也直接用它；解析失败 / 没有目录 = 空列表。
      */
     fun parseToc(zip: ZipReader): List<TocItem> = readOpf(zip)?.let { (opf, path) -> parseToc(opf, path, zip) }.orEmpty()
 
@@ -56,7 +59,7 @@ object EpubMetaParser {
         // 文档顺序里第一个 text / content 就是它自己的（navLabel 在子 navPoint 前面）
         val title = point.getElementsByTagNameNS("*", "text").item(0)?.textContent?.trim()?.takeIf { it.isNotEmpty() }
         val src = (point.getElementsByTagNameNS("*", "content").item(0) as? Element)?.getAttribute("src")?.takeIf { it.isNotEmpty() }
-        if (title != null && src != null) TocItem(title, resolve(path, src)) else null
+        if (title != null && src != null) TocItem(title, resolve(path, src), fragmentOf(src), point.ancestors("navPoint")) else null
     }
 
     private fun parseNav(doc: Document, path: String): List<TocItem> {
@@ -69,9 +72,15 @@ object EpubMetaParser {
         return List(links.length) { links.item(it) as Element }.mapNotNull { a ->
             val title = a.textContent?.trim()?.takeIf { it.isNotEmpty() }
             val href = a.getAttribute("href").takeIf { it.isNotEmpty() }
-            if (title != null && href != null) TocItem(title, resolve(path, href)) else null
+            if (title != null && href != null) TocItem(title, resolve(path, href), fragmentOf(href), (a.ancestors("ol") - 1).coerceAtLeast(0)) else null
         }
     }
+
+    private fun fragmentOf(href: String): String? = href.substringAfter('#', "").takeIf { it.isNotEmpty() }
+        ?.let { runCatching { URLDecoder.decode(it.replace("+", "%2B"), "UTF-8") }.getOrDefault(it) }
+
+    /** 外面套了几层 [localName]：目录的层级。 */
+    private fun Element.ancestors(localName: String): Int = generateSequence(parentNode) { it.parentNode }.count { it.localName == localName }
 
     private fun readOpf(zip: ZipReader): Pair<Document, String>? {
         val container = zip.entries["META-INF/container.xml"] ?: return null

@@ -726,4 +726,15 @@ class ChapterLayout(
         val offset = offsetAt(page, x, y) ?: return null
         return (content.text as Spanned).getSpans(offset, offset, LinkSpan::class.java).firstOrNull()
     }
+
+    /** 点在注号上或旁边 [slop] 以内：注号是半个字大的上标，照字形点太难。只认注号，别的链接还是要点中字。 */
+    fun footnoteNear(page: Int, x: Float, y: Float, slop: Float): LinkSpan? {
+        val text = content.text as Spanned
+        val range = pageRange(page)
+        return text.getSpans(range.first, range.last + 1, LinkSpan::class.java).firstOrNull {
+            val start = text.getSpanStart(it)
+            val end = text.getSpanEnd(it)
+            Footnotes.isReference(text, start, end) && isOn(page, start, end, x, y, slop)
+        }
+    }
 }

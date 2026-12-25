@@ -61,6 +61,9 @@ import kotlin.math.roundToInt
 /** 查词结果，连同查的是哪个选区：选区变了 / 没了，小窗跟着消失。 */
 internal class LookupResult(val selection: Selection, val query: String, val entries: List<DictEntry>)
 
+/** 脚注：[selection] = 注号在哪儿，[text] = 注释，一行一段。 */
+internal class NoteResult(val selection: Selection, val text: String)
+
 private val PopupMaxWidth = 340.dp
 private val PopupMaxHeight = 300.dp
 private val PopupEdge = 12.dp        // 离屏幕边至少留这么多
@@ -78,10 +81,17 @@ private val TailGap = 4.dp           // 尖角离字（和波浪线）的距离
  * 小窗自己吃掉所有点按；点外面 / 返回键 / 翻页 = 取消选区，小窗随之消失。
  */
 @Composable
-internal fun DictionaryPopup(result: LookupResult, margins: PaddingValues) {
+internal fun DictionaryPopup(result: LookupResult, margins: PaddingValues) =
+    WordPopup(result.selection, remember(result) { definitionText(result.entries, result.query) }, margins)
+
+/** 脚注小窗：和查词同一个窗，指着注号。 */
+@Composable
+internal fun NotePopup(result: NoteResult, margins: PaddingValues) = WordPopup(result.selection, remember(result) { noteText(result.text) }, margins)
+
+@Composable
+private fun WordPopup(selection: Selection, text: AnnotatedString, margins: PaddingValues) {
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
-    val text = remember(result) { definitionText(result.entries, result.query) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val screenWidth = constraints.maxWidth
         val screenHeight = constraints.maxHeight
@@ -90,8 +100,8 @@ internal fun DictionaryPopup(result: LookupResult, margins: PaddingValues) {
             val inner = with(density) { width - 2 * PopupPaddingH.roundToPx() }
             measurer.measure(text, DefinitionStyle, constraints = Constraints(maxWidth = inner.coerceAtLeast(1)))
         }
-        val place = remember(result, layout, margins, screenHeight) { density.place(result.selection, margins, layout, width, screenWidth, screenHeight) }
-        var page by remember(result) { mutableIntStateOf(0) }
+        val place = remember(selection, layout, margins, screenHeight) { density.place(selection, margins, layout, width, screenWidth, screenHeight) }
+        var page by remember(text) { mutableIntStateOf(0) }
         val starts = place.starts
         val p = page.coerceIn(0, starts.size - 1)
         val turn = { delta: Int -> page = (p + delta).coerceIn(0, starts.size - 1) }
@@ -203,6 +213,11 @@ private fun pageStarts(layout: TextLayoutResult, height: Float): List<Float> {
         if (layout.getLineBottom(line) - starts.last() > height && lineTop > starts.last()) starts += lineTop
     }
     return starts
+}
+
+private fun noteText(text: String): AnnotatedString = buildAnnotatedString {
+    val style = ParagraphStyle(lineHeight = SenseLine, lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None))
+    text.split('\n').forEach { withStyle(style) { append(it) } }
 }
 
 /**

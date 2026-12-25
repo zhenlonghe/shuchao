@@ -60,6 +60,15 @@ class ScanTest {
             }
     }
 
+    @Test
+    fun fingerprintFollowsContentNotTheFile() {
+        fun fp(vararg f: Pair<String, String>) = zipOf(*f.map { it.first to it.second.toByteArray() }.toTypedArray()).use { it.fingerprint() }
+        val a = fp("a.txt" to "一", "b.txt" to "二")
+        assertEquals(a, fp("a.txt" to "一", "b.txt" to "二"))
+        org.junit.Assert.assertNotEquals(a, fp("a.txt" to "一", "b.txt" to "三"))   // 大小相同、内容不同
+        org.junit.Assert.assertNotEquals(a, fp("a.txt" to "一", "c.txt" to "二"))
+    }
+
     private val container = """<?xml version="1.0"?>
         <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
           <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
@@ -99,7 +108,7 @@ class ScanTest {
             </ncx>""".toByteArray()
         val toc = zipOf("META-INF/container.xml" to container, "OEBPS/content.opf" to opf, "OEBPS/toc.ncx" to ncx)
             .use(EpubMetaParser::parseToc)
-        assertEquals(listOf(TocItem("第一辑　依稀杂忆", "OEBPS/text/c1.xhtml"), TocItem("常州青果巷", "OEBPS/text/c2.xhtml")), toc)
+        assertEquals(listOf(TocItem("第一辑　依稀杂忆", "OEBPS/text/c1.xhtml"), TocItem("常州青果巷", "OEBPS/text/c2.xhtml", "top", depth = 1)), toc)
     }
 
     @Test
@@ -125,6 +134,8 @@ class ScanTest {
             .use(EpubMetaParser::parseToc)
         assertEquals(listOf("第一章", "第二节", "第二章"), toc.map { it.title })
         assertEquals(listOf("OEBPS/ch1.xhtml", "OEBPS/ch1.xhtml", "OEBPS/ch2.xhtml"), toc.map { it.document })
+        assertEquals(listOf(null, "s2", null), toc.map { it.fragment })
+        assertEquals(listOf(0, 1, 0), toc.map { it.depth })
     }
 
     @Test

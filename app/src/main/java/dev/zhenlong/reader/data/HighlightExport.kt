@@ -2,8 +2,6 @@ package dev.zhenlong.reader.data
 
 import android.content.Context
 import android.net.Uri
-import android.provider.DocumentsContract
-import android.provider.DocumentsContract.Document
 import android.util.Log
 import java.time.Instant
 import java.time.ZoneId
@@ -58,30 +56,10 @@ object HighlightExport {
      * @return 写成功（或无需写）= true；没有写入授权 / 目录不可用 = false
      */
     fun write(context: Context, tree: Uri, text: String, createIfMissing: Boolean = true): Boolean = runCatching {
-        val resolver = context.contentResolver
-        val rootDoc = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-        val existing = findChild(context, tree, FILE_NAME)
-            ?: findChild(context, tree, LEGACY_FILE_NAME)?.let { DocumentsContract.renameDocument(resolver, it, FILE_NAME) }
-        if (existing != null) {
-            val old = resolver.openInputStream(existing)?.use { it.readBytes().toString(Charsets.UTF_8) }
-            if (old == text) return true
-        }
-        if (existing == null && !createIfMissing) return true
-        val target = existing ?: DocumentsContract.createDocument(resolver, rootDoc, "text/plain", FILE_NAME) ?: return false
-        resolver.openOutputStream(target, "wt")!!.use { it.write(text.toByteArray(Charsets.UTF_8)) }
-        true
+        if (!createIfMissing && LibraryFiles.find(context, tree, FILE_NAME) == null && LibraryFiles.find(context, tree, LEGACY_FILE_NAME) == null) return true
+        LibraryFiles.write(context, tree, FILE_NAME, "text/plain", text, LEGACY_FILE_NAME)
     }.getOrElse {
         Log.w(TAG, "export failed", it)
         false
-    }
-
-    private fun findChild(context: Context, tree: Uri, name: String): Uri? {
-        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-        context.contentResolver.query(children, arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { c ->
-            while (c.moveToNext()) {
-                if (c.getString(1) == name) return DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0))
-            }
-        }
-        return null
     }
 }

@@ -37,6 +37,7 @@ data class Book(
     val lastOpenedAt: Long?,
     val progress: Float? = null,      // 全书读到几成（0–1），书架「最近阅读」行显示用；文字书是估算（PageEstimator）
     val addedAt: Long? = null,        // 第一次扫到 / 从搜索里加回书架的时间（v7 起）；之前就在库里的是 null。同一次扫描进来的都一样
+    val fingerprint: String? = null,  // 内容指纹（[dev.zhenlong.reader.scan.ZipReader.fingerprint]，v8 起）：改名 / 移动后认出是同一本；"" = 文件是坏的，算不出；null = 还没算
 )
 
 /** 读过的一本书的阅读状态（Book 的几列）：书架的排序和进度条只看这个，读书时常驻订阅，比整个书库轻得多。 */

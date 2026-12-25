@@ -13,11 +13,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -52,11 +50,17 @@ private val SwipeThreshold = 48.dp
  * 双指张合放大（1–[MAX_ZOOM] 倍，跟手），放大时单指拖动 = 平移、不翻页；缩回 1 倍或翻页即复原。
  */
 @Composable
-internal fun MangaReader(ready: HostState.Ready, vm: ReaderHostViewModel, onBack: () -> Unit) {
+internal fun MangaReader(ready: HostState.Ready, vm: ReaderHostViewModel, onBack: () -> Unit, onNextVolume: () -> Unit) {
     val activity = LocalContext.current as MainActivity
     val style by vm.mangaStyle.collectAsStateWithLifecycle()
     val page by vm.page.collectAsStateWithLifecycle()
     var chrome by remember { mutableStateOf<Chrome>(Chrome.Hidden) }
+    // 从目录页跳转：目录盖到新的一页解码好再揭开，和新页同一帧（同 [NativeTextReader]）
+    var jumpingFrom by remember { mutableStateOf<MangaPage?>(null) }
+    if (jumpingFrom != null && jumpingFrom !== page) {
+        jumpingFrom = null
+        chrome = Chrome.Hidden
+    }
     val chromeNow by rememberUpdatedState(chrome)
 
     val exit = {
@@ -65,7 +69,12 @@ internal fun MangaReader(ready: HostState.Ready, vm: ReaderHostViewModel, onBack
     }
     fun turn(forward: Boolean) {
         if (chromeNow != Chrome.Hidden) chrome = Chrome.Hidden
-        vm.turn(forward)
+        if (!vm.turn(forward)) onNextVolume()
+    }
+
+    fun jump(index: Int) {
+        if (index == page?.index) chrome = Chrome.Hidden else jumpingFrom = page
+        vm.jump(index)
     }
 
     // 放大：以版心中心为原点，屏幕点 = 中心 + offset + zoom × (图上点 − 中心)
@@ -99,14 +108,15 @@ internal fun MangaReader(ready: HostState.Ready, vm: ReaderHostViewModel, onBack
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.flush() }
     BackHandler {
         when (val c = chrome) {
-            Chrome.Hidden -> exit()
+            Chrome.Hidden -> if (!vm.back()) exit()
             is Chrome.Bars -> chrome = if (c.panel == null) Chrome.Hidden else Chrome.Bars()
             Chrome.Toc -> chrome = Chrome.Bars()
         }
     }
     DisposableEffect(Unit) {
-        activity.pageKeyHandler = ::turn
-        onDispose { activity.pageKeyHandler = null }
+        val keys: (Boolean) -> Unit = { turn(it) }
+        activity.takePageKeys(keys)
+        onDispose { activity.releasePageKeys(keys) }
     }
 
     Box(
@@ -210,25 +220,23 @@ internal fun MangaReader(ready: HostState.Ready, vm: ReaderHostViewModel, onBack
             onToc = { chrome = Chrome.Toc },
         )
         Chrome.Toc -> {
-            val entries by produceState<List<TocEntry>?>(null) { value = vm.loadToc() }
+            val entries = remember(ready) { tocEntries(ready.toc) }
             val current = remember(entries) {
                 val here = page?.index ?: return@remember -1
-                currentTocIndex(entries.orEmpty(), tocPosition(here)) { entry ->
-                    entry.link.url().removeFragment().path?.let { ready.manga.indexOf(it) }?.let { tocPosition(it) }
+                currentTocIndex(entries, tocPosition(here)) { entry ->
+                    entry.document?.let { ready.manga.indexOf(it) }?.let { tocPosition(it) }
                 }
             }
             TocScreen(
                 entries = entries,
                 current = current,
                 onBack = { chrome = Chrome.Bars() },
-                onPick = { link ->
-                    chrome = Chrome.Hidden
-                    link.url().removeFragment().path?.let { ready.manga.indexOf(it) }?.let(vm::go)
+                onPick = { entry ->
+                    entry.document?.let { ready.manga.indexOf(it) }?.let(::jump)
                 },
                 progress = page?.let { PageInfo(it.index + 1, ready.manga.pageCount) },
                 onSeek = { p ->
-                    chrome = Chrome.Hidden
-                    vm.go(p - 1)
+                    jump(p - 1)
                 },
             )
         }

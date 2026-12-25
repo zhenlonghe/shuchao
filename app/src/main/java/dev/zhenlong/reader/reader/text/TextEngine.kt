@@ -11,6 +11,8 @@ import android.os.LocaleList
 import android.util.Log
 import android.text.SpannedString
 import android.text.TextPaint
+import android.text.Spanned
+import dev.zhenlong.reader.reader.JumpTrail
 import dev.zhenlong.reader.reader.PageEstimator
 import dev.zhenlong.reader.scan.EpubMetaParser
 import dev.zhenlong.reader.scan.ZipReader
@@ -91,7 +93,8 @@ class TextEngine(
     private var target: Pair<Int, Spot>? = startChapter.coerceIn(0, documents.size - 1) to startSpot
     private val layouts = HashMap<Int, ChapterLayout>()   // 只在主线程碰
     private var loader: Job? = null
-    private var backStack: Pair<Int, Int>? = null         // 点链接前的位置，返回键回去
+    private val trail = JumpTrail<Pair<Int, Int>>()       // 跳走前的（章，字），返回键回去
+    private var jumpFrom: Pair<Int, Int>? = null          // 正在跳：到了之后确实换了地方才记进 trail
 
     fun setParams(p: TextParams) {
         if (p == params || p.width <= 0 || p.height <= 0) return
@@ -103,8 +106,10 @@ class TextEngine(
         load()
     }
 
-    fun turn(forward: Boolean) {
-        val now = _page.value ?: return
+    /** @return false = 已经是全书最后一页，往后没有了 */
+    fun turn(forward: Boolean): Boolean {
+        val now = _page.value ?: return true
+        trail.turned()
         var layout = now.layout
         var page = now.page
         // 开书时只排了一截的章，整章排好了就换过去（分页相同，页号不变）
@@ -117,7 +122,22 @@ class TextEngine(
             !layout.complete && next >= 0 -> go(now.chapter, Spot.Offset(layout.startOffset(layout.pages.first) - 1))
             forward && now.chapter + 1 < documents.size -> go(now.chapter + 1, Spot.Offset(0))
             !forward && now.chapter > 0 -> go(now.chapter - 1, Spot.LastPage)
+            else -> return !forward
         }
+        return true
+    }
+
+    /** 跳到别处（目录、进度条、划线、链接）：记住来处，返回键回去。 */
+    fun jump(chapter: Int, spot: Spot) {
+        if (chapter !in documents.indices) return
+        if (jumpFrom == null) jumpFrom = _page.value?.let { it.chapter to it.offset }
+        go(chapter, spot)
+    }
+
+    /** 换了阅读模式：之前的来处不算数了。 */
+    fun forgetJumps() {
+        jumpFrom = null
+        trail.clear()
     }
 
     fun go(chapter: Int, spot: Spot) {
@@ -130,25 +150,42 @@ class TextEngine(
     fun seek(bookPage: Int) {
         val s = estimator.seek(bookPage) ?: return
         val layout = layouts[s.chapter]?.takeIf { it.complete && s.page in it.pages }
-        go(s.chapter, layout?.let { Spot.Offset(it.startOffset(s.page)) } ?: Spot.Progression(s.fraction))
+        jump(s.chapter, layout?.let { Spot.Offset(it.startOffset(s.page)) } ?: Spot.Progression(s.fraction))
     }
 
     /** 点了正文里的链接。书内的就跳过去（记住来处），书外的不理。@return 是否处理了 */
     fun follow(link: LinkSpan): Boolean {
         val now = _page.value ?: return false
-        if (Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(link.href)) return true
-        val path = link.href.substringBefore('#')
-        val chapter = if (path.isEmpty()) now.chapter else documents.indexOf(EpubMetaParser.resolve(documents[now.chapter], path))
+        if (isExternal(link)) return true
+        val chapter = documents.indexOf(documentOf(link, now.chapter))
         if (chapter < 0) return true
-        backStack = now.chapter to now.offset
-        go(chapter, link.href.substringAfter('#', "").takeIf { it.isNotEmpty() }?.let { Spot.Anchor(it) } ?: Spot.Offset(0))
+        jump(chapter, link.href.substringAfter('#', "").takeIf { it.isNotEmpty() }?.let { Spot.Anchor(it) } ?: Spot.Offset(0))
         return true
+    }
+
+    private fun isExternal(link: LinkSpan) = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(link.href)
+
+    /** 链接指向的文档（ZIP 条目名）；只有 #片段 = 本章。 */
+    private fun documentOf(link: LinkSpan, chapter: Int): String {
+        val path = link.href.substringBefore('#')
+        return if (path.isEmpty()) documents[chapter] else EpubMetaParser.resolve(documents[chapter], path)
+    }
+
+    /** 点的是注号（[Footnotes.isReference]）时那条注释的文字；不是注号 / 取不到 = null，当普通链接跳。注释所在的文档不必在阅读顺序里。 */
+    suspend fun footnote(layout: ChapterLayout, link: LinkSpan): String? {
+        val text = layout.content.text as Spanned
+        val id = link.href.substringAfter('#', "")
+        if (id.isEmpty() || isExternal(link) || !Footnotes.isReference(text, text.getSpanStart(link), text.getSpanEnd(link))) return null
+        return withContext(Dispatchers.Default) {
+            runCatching {
+                Footnotes.extract(zip.readBytes(zip.entries.getValue(documentOf(link, layout.chapter)), MAX_XHTML_BYTES), id)
+            }.getOrNull()
+        }
     }
 
     /** @return 是否有「来处」可回 */
     fun back(): Boolean {
-        val (chapter, offset) = backStack ?: return false
-        backStack = null
+        val (chapter, offset) = trail.back() ?: return false
         go(chapter, Spot.Offset(offset))
         return true
     }
@@ -171,13 +208,15 @@ class TextEngine(
                     have == null -> build(chapter, p, spot)
                     have.covers(offsetOf(have.content, spot)) -> have
                     else -> complete(have, p)
-                } ?: run { target = null; return@launch }
+                } ?: run { target = null; jumpFrom = null; return@launch }
                 if (p != params) continue
                 val page = if (spot == Spot.LastPage) layout.pages.last else layout.pageOf(offsetOf(layout.content, spot))
                 decodePictures(layout, page)
                 if (target != chapter to spot) continue
                 target = null
                 show(layout, page)
+                jumpFrom?.let { from -> if (from.first != chapter || from.second !in layout.pageRange(page)) trail.leave(from) }
+                jumpFrom = null
 
                 // 备好下一步：前后页的图、这一章没排完的部分、下一章的版
                 decodePictures(layout, page + 1)

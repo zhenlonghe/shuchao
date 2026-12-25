@@ -97,6 +97,7 @@ import kotlinx.coroutines.withContext
 import dev.zhenlong.reader.ui.currentTime
 import dev.zhenlong.reader.ui.minuteTick
 import dev.zhenlong.reader.ui.ScreenMargin
+import dev.zhenlong.reader.scan.TocItem
 import dev.zhenlong.reader.ui.launchOrToast
 import dev.zhenlong.reader.ui.verticalPageSwipe
 import kotlin.math.roundToInt
@@ -175,7 +176,7 @@ private fun Pair<Int, Int>?.toPageInfo() = this?.let { PageInfo(it.first, it.sec
 
 /** 阅读页入口：按模式选渲染器——漫画直接解码图片，文字书用原生排版，「原版」才走 Readium / WebView。 */
 @Composable
-fun ReaderScreen(onBack: () -> Unit, host: ReaderHostViewModel = viewModel()) {
+fun ReaderScreen(onBack: () -> Unit, onNextVolume: (String) -> Unit, host: ReaderHostViewModel = viewModel()) {
     val state by host.state.collectAsStateWithLifecycle()
     val mode by host.mode.collectAsStateWithLifecycle()
     Immersive()
@@ -183,7 +184,16 @@ fun ReaderScreen(onBack: () -> Unit, host: ReaderHostViewModel = viewModel()) {
     val app = LocalContext.current.applicationContext as ReaderApp
     LifecycleStartEffect(host.bookId) {
         app.readingClock.start(host.bookId)
-        onStopOrDispose { app.readingClock.stop() }
+        onStopOrDispose { app.readingClock.stop(host.bookId) }
+    }
+
+    // 一套里读完一卷，最后一页再往后翻 = 直接开下一卷（用户 2026-12-25）；没有下一卷就停在最后一页
+    val nextVolume = {
+        host.takeNextVolume()?.let { id ->
+            host.flush()
+            onNextVolume(id)
+        }
+        Unit
     }
 
     Box(Modifier.fillMaxSize().background(Color.White)) {
@@ -191,8 +201,8 @@ fun ReaderScreen(onBack: () -> Unit, host: ReaderHostViewModel = viewModel()) {
             HostState.Loading -> {}
             HostState.Failed -> CannotOpen(onBack)
             is HostState.Ready -> when (mode) {
-                BookKind.MANGA -> MangaReader(s, host, onBack)
-                BookKind.TEXT -> NativeTextReader(s, host, onBack)
+                BookKind.MANGA -> MangaReader(s, host, onBack, nextVolume)
+                BookKind.TEXT -> NativeTextReader(s, host, onBack, nextVolume)
                 BookKind.WEB -> WebReader(host, onBack)
             }
         }
@@ -239,7 +249,8 @@ private fun Immersive() {
         val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
-        onDispose { controller.show(WindowInsetsCompat.Type.systemBars()) }
+        activity.immersivePages++
+        onDispose { if (--activity.immersivePages == 0) controller.show(WindowInsetsCompat.Type.systemBars()) }
     }
     // 从系统的文件夹选择器回来后状态栏会重新出现
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -276,8 +287,9 @@ private fun ReaderContent(ready: ReaderState.Ready, vm: ReaderViewModel, cjkBook
 
     // 音量键 / 翻页键
     DisposableEffect(Unit) {
-        activity.pageKeyHandler = ::turn
-        onDispose { activity.pageKeyHandler = null }
+        val keys: (Boolean) -> Unit = { turn(it) }
+        activity.takePageKeys(keys)
+        onDispose { activity.releasePageKeys(keys) }
     }
 
     // 字体声明在渲染器创建时就定死，所以字体列表变了（刚授权了字体文件夹）要重建一次，从当前位置接着读
@@ -402,15 +414,15 @@ private fun ReaderContent(ready: ReaderState.Ready, vm: ReaderViewModel, cjkBook
             val current = remember(entries) {
                 val chapterOf = { path: String? -> ready.publication.readingOrder.indexOfFirst { it.url().path == path }.takeIf { it >= 0 } }
                 val here = chapterOf(vm.lastLocator?.href?.path) ?: return@remember -1
-                currentTocIndex(entries, tocPosition(here)) { entry -> chapterOf(entry.link.url().removeFragment().path)?.let { tocPosition(it) } }
+                currentTocIndex(entries, tocPosition(here)) { entry -> chapterOf(entry.document)?.let { tocPosition(it) } }
             }
             TocScreen(
                 entries = entries,
                 current = current,
                 onBack = { chrome = Chrome.Bars() },
-                onPick = { link ->
+                onPick = { entry ->
                     chrome = Chrome.Hidden
-                    navigator?.go(link, animated = false)
+                    entry.link?.let { navigator?.go(it, animated = false) }
                 },
                 progress = pageInfo,
                 onSeek = { p ->
@@ -868,7 +880,10 @@ private fun SliderEnd(content: @Composable () -> Unit, onClick: () -> Unit) {
     Box(Modifier.size(48.dp).clickable(onClick = onClick), contentAlignment = Alignment.Center) { content() }
 }
 
-internal class TocEntry(val link: Link, val depth: Int)
+internal class TocEntry(val title: String, val depth: Int, val document: String?, val fragment: String? = null, val link: Link? = null)
+
+internal fun tocEntries(items: List<TocItem>): List<TocEntry> = items.map { TocEntry(it.title, it.depth, it.document, it.fragment) }
+
 
 internal fun flattenToc(links: List<Link>, depth: Int = 0): List<TocEntry> =
-    links.flatMap { listOf(TocEntry(it, depth)) + flattenToc(it.children, depth + 1) }
+    links.flatMap { listOf(TocEntry(it.title.orEmpty(), depth, it.url().removeFragment().path, link = it)) + flattenToc(it.children, depth + 1) }

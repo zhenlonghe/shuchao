@@ -96,4 +96,5 @@ dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 
     testImplementation(libs.junit)
+    testImplementation(libs.json)   // JVM 单测里 android.jar 的 org.json 是空壳
 }

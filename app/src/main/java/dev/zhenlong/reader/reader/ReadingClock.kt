@@ -29,8 +29,10 @@ class ReadingClock(
         last = t
     }
 
-    fun stop() {
+    /** [of]：只停这本书的表。直接换到下一卷时，新书的 [start] 可能先于旧页面的停表，不能把新的停掉。 */
+    fun stop(of: String? = null) {
         val id = bookId ?: return
+        if (of != null && of != id) return
         poke()
         bookId = null
         // 不足一秒的零头留到下次

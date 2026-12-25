@@ -137,7 +137,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
 - 版心不「偏上」（用户 2026-09-17 反馈）：整页文字多出来的那不到一行的空白上下均分（`ChapterLayout.topInset`），只有一张图的页垂直居中，
   章末半页照常顶着上沿；下留白 = 上留白 − 页脚高 + 6dp（`bottomMarginDp`，页脚算进下边距里），原版模式共用
 - 进度存 `locatorJson`，Readium 兼容格式外加 `locations.charOffset`（精确到字）；改字号 / 边距后保持「读到的那个字」不动，而不是页号
-- 正文链接可点（脚注、书内目录），返回键回到来处；手势是 `NativeTextReader` 里一个自写的 `awaitEachGesture`（点 / 滑 / 长按选字 / 拖把手），不要再叠 detectXxx
+- 正文链接可点（注号弹小窗，其余跳过去），返回键回到来处；手势是 `NativeTextReader` 里一个自写的 `awaitEachGesture`（点 / 滑 / 长按选字 / 拖把手），不要再叠 detectXxx
 - **粗细**（2026-09-19 用户要求）：工具条「粗细」滑块 7 档，`ReaderStyle.fontWeightStep` → `emboldenEm`（0.01em/档，最高 0.06em ≈ 粗体）。
   实现是**描边加粗**（`ChapterLayout.draw` 把画笔设成 `FILL_AND_STROKE`、strokeWidth = em × 字号），任何字体都有效（系统中文字体多半只有一个字重，
   `Typeface.create(weight)` 只能给假粗体、不能分档）；描边不改字距，所以画的时候才设、**不重排**、不进 `TextParams`。
@@ -211,6 +211,22 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
   连字符词先合成一个词再拆开查；没收的派生词去掉 un- / -less / -ness 等查词根（「fishless → fish」）
 - 已知：新华和 mapull 的数据是网上抓的，个别例句和释义之间的冒号丢了（「得到～奖」）；`build_dict.py` 只是如实转换
 
+### 认书、备份、跳转、脚注、下一卷（用户 2026-12-25）
+- **按内容认书**：`Book.id` 是文件 URI 的 hash，改名 / 挪文件夹 / 换书库根目录后就变了。DB v8 给 Book 加 `fingerprint`（`ZipReader.fingerprint`：中央目录里所有条目的名字 + 大小 + CRC，
+  不读正文；坏文件 = ""），扫描时消失的书挪进 `LostBook` 表（状态留着，不删），`finishScan` 里按 同 id → 同指纹 → （没算过指纹的）同大小 + 时间 + 书名 配对（`matchLost`，纯函数有单测），
+  配上就把进度 / 划线 / 时长 / 置顶接过去；整个文件夹改名时套的置顶也跟过去。只有长按菜单里亲手删的不进 `LostBook`。
+  升级后第一次启动自动增量扫一次补指纹（266 本 3.7s），之后不再触发。补指纹只 UPDATE 那一列，不整行写回（会盖掉正在读的进度）
+- **备份** `MoanBackup.json`（书库根目录，`data/Backup.kt`）：和 `Marginalia.txt` 同一时机整份重写；空的绝不写。库里一点阅读记录都没有时（重装 / 换设备），扫描开头自动读回来，先进 `LostBook` 再按上面的规则接到书上。
+  真机用空库模拟过：恢复后和原库逐行一致。读不懂的备份改名挪开，不覆盖
+- **返回来处**（`JumpTrail`）：目录 / 进度条 / 划线列表 / 链接都算跳，返回键一步步退回；跳过去连翻 5 页就作废。文字在 `TextEngine.jump`，漫画在 `ReaderHostViewModel.jump`；原版模式不做
+- **目录**用自己的 `EpubMetaParser.parseStructure`（开书时已解析好，带层级 / 锚点），不再点开时用 Readium 重新解析——以前先出空白页再出列表，刷两次。
+  从目录页跳转时目录一直盖到新页排好、同一帧换过去（`jumpingFrom`）；正文没出来前不写页脚。都是为了只刷一次屏，录屏核对过
+- **脚注小窗**（`text/Footnotes.kt` + `NotePopup`，和查词共用 `WordPopup`）：注号 = 段落**中间**的短链接（[1]、〔二〕、(1)、*、小图），注释那头的回链总在段落**开头**，凭这个区分；
+  指着的不像注释就照旧跳过去。点按放宽 10dp。用户 19 本书里抽查 1762 处全部取对。只有文字模式有
+- **下一卷**：一套里最后一页再往后翻 = 开下一卷（`Library.volumeAfter`，移出书架的跳过），读过一半的续读、早读完的从头；返回键仍回书架。
+  换卷时新旧两个阅读页会短暂同时在，所以音量键（`takePageKeys / releasePageKeys`）、状态栏（`immersivePages`）、计时（`stop(of)`）都只收回自己的
+- **按主页键 = 系统 0.1 秒内强制停掉墨案**（logcat `zxh_clear`，系统的清理名单）。进度和时长赶得上写库（测过），1.5s 防抖的导出 / 备份赶不上，靠下次启动 3s 后补写
+
 ### 阅读时长（用户 2026-12-09）
 - 规则（KOReader 式）：只在阅读页前台计（`ReaderScreen` 的 `LifecycleStartEffect`，熄屏 / 切后台 / 离开即停）；时长 = 相邻两次操作的间隔之和，每段封顶 5 分钟。
   打点只在 `MainActivity.dispatchTouchEvent`（DOWN）/ `dispatchKeyEvent` 一处，三种模式都覆盖，不碰渲染器
@@ -231,7 +247,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
 - **双指放大**（用户 2026-11-04）：`MangaReader` 一个 `awaitEachGesture` 判定点 / 滑 / 捏 / 拖；1–4 倍跟手（`graphicsLayer`，不重新解码——图本来就按不小于版心解码），
   放大时单指拖 = 平移（限在图超出版心的范围内）、不翻页（横向没超出版心时明显的横滑照常翻页），点两侧照常翻页；
   翻页或缩回 1 倍即复原——复原在组合里当场做，不用 LaunchedEffect（否则新页先按旧倍数画一帧、多刷一次屏）；没有图的页不响应捏合
-- 漫画的目录不常用：点开时才用 Readium 解析一次（`loadToc`）；目录项 → 章节文档 → 页码
+- 漫画的目录：目录项 → 章节文档 → 页码
 - 两种渲染器都同时写 `locatorJson` 和 `pageIndex`（章节序号），来回切模式能从同一处接着读
 - 判定在**开书时**做（规则同 SPEC §6：固定版式，或抽样 12 个章节 ≥ 90% 是「一页一图」），结果写回 `Book.kind`；
   不在扫描时做——书架用不到 kind，而给 500 本 70MB 的书补判定要全部重扫。`MangaDetector` 是纯函数，有单测
