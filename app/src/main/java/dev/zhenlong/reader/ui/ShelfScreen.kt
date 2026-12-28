@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,9 +42,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
@@ -52,8 +53,6 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -63,7 +62,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.Role
@@ -87,35 +85,51 @@ import dev.zhenlong.reader.scan.ScanState
 import java.io.File
 import kotlin.math.roundToInt
 
-private const val COLUMNS = 4
+private const val COLUMNS = 3
 private const val MAX_ROWS = 3
+internal const val SHELF_PAGE_ITEMS = COLUMNS * MAX_ROWS
 private val BarHeight = 48.dp
 // 全屏共用的左右边距：封面外缘、顶栏图标的字形边缘都落在这条线上
 internal val ScreenMargin = 24.dp
-private val ColumnGap = ScreenMargin   // 列间距 = 屏幕边距：封面之间、封面到屏幕边是同一个节奏
+// 书宽占一列（板宽 / 3）的比例：三行的高度把书宽限在这么大，多出来的宽度全进列间，书两两之间约半本书宽
+private const val COVER_OF_COLUMN = 0.64f
 private val MinCoverWidth = 80.dp     // 键盘弹出等矮窗口下，宁可少放一行也不把封面压到看不清
-private val CoverToCaption = 8.dp
+// 搁板（用户 2026-12-26，参考实体书架）：和搜索框同宽，露一点台面、一道板沿，书立在台面中间。画法见 [board]
+private val BoardBehind = 3.dp         // 台面在书脚后面露出的进深（被书挡住）
+private val BoardFront = 2.dp          // 台面在书脚前面的进深
+private val BoardLip = 3.dp            // 板沿的厚度
+private val BoardTaper = 5.dp          // 台面后缘两端各收进这么多：近大远小
+private val BoardHeight = BoardFront + BoardLip   // 书脚以下占的高度
+// 书的厚度（用户 2026-12-26）：封面左缘一道书脊压痕，右边露出书口的几层页边。画法见 [bookBody]
+private val SpineCrease = 3.5.dp
+private val PageEdgePitch = 1.6.dp     // 页边线的间距；最外一层是封底
+private const val PAGE_EDGES = 2
+private val BoardToTitle = 8.dp        // 只有套内 / 搜索写书名；主书架板下什么都没有（用户 2026-12-26：只看封面，书名和进度都不要）
 private val MinRowGap = 8.dp          // 行间（以及网格上下）留白的下限；通常远大于此，见 PagedGrid
+private val MinBottomGap = 28.dp      // 最后一行下面放页码圆点（[PageDots]）：再矮就压到书名上了
 private val TitleLine = 19.sp         // 行高用 sp：跟随系统字号，说明文字不会被固定 dp 裁掉
-private val ProgressBarHeight = 2.dp
-private val CoverToProgress = 5.dp    // 进度条贴着封面下沿，像书脚的一道线；不写百分数（进书就能看到）
-private val ProgressToTitle = 6.dp    // 顶层：进度线下面再写书名（用户 2026-12-10）。没读过时线不画但占位，书名仍对齐
 private val BadgeSize = 23.dp         // 封面宽约 112dp，角标约 1/5（2026-12-09 从 26 收一档：第一行一排置顶时白圈太密）；20dp 像个污点
 private val BadgeInset = 6.dp         // 往封面圆角里靠一点，角标和封面角是一组
 private val CaptionGray = SecondaryInk   // 说明文字压淡一档：封面是主角，黑字会和封面抢眼
-// 封面描边与进度条底轨用 EdgeGray（对照微信读书：封面是浅灰细边，不是黑框）
-// 封面小圆角（用户 2026-12-09）：呼应墨案屏幕窗口的圆角，按封面 / 屏幕的尺寸比缩小。再大就像 App 图标、不像一本书
+// 封面描边用 EdgeGray（对照微信读书：封面是浅灰细边，不是黑框）
+/**
+ * 封面按原书比例（高 / 宽）立在搁板上：同宽、高低错落、不裁字。只有超出这个范围的（瘦长的漫画、横幅扫描图）才居中裁到边界。
+ * 上限也是每格留的高度：再高，三行之间就没有留白了。
+ */
+const val MIN_COVER_RATIO = 1.2f
+const val MAX_COVER_RATIO = 1.5f
+private const val BLANK_COVER_RATIO = 1.45f   // 没有封面的书：常见开本
+
+// 封面小圆角（用户 2026-12-09）：呼应墨案屏幕窗口的圆角，再大就像 App 图标、不像一本书。下面两角是直的：书立在搁板上，圆角会漏出两个白缺口
 private val CoverCorner = 4.dp
-private val CoverShape = RoundedCornerShape(CoverCorner)
+private val CoverShape = RoundedCornerShape(topStart = CoverCorner, topEnd = CoverCorner)
 
 /**
- * 顶层书架一格封面的像素尺寸（竖屏、三行都放得下时宽度顶满的情形）。
- * 扫描器按这个尺寸生成缩略图，书架上 1:1 贴图，不再二次缩放。和 [PagedGrid] 的算法保持一致。
+ * 书架封面的像素宽度（竖屏、三行都放得下时），高度随原书比例（[MIN_COVER_RATIO]–[MAX_COVER_RATIO]）。
+ * 扫描器按这个宽度生成缩略图，书架上 1:1 贴图，不再二次缩放。和 [PagedGrid] 的算法保持一致。
  */
-fun shelfCoverSizePx(metrics: DisplayMetrics): IntSize {
-    val widthDp = (metrics.widthPixels / metrics.density - ScreenMargin.value * 2 - ColumnGap.value * (COLUMNS - 1)) / COLUMNS
-    return IntSize((widthDp * metrics.density).roundToInt(), (widthDp * 1.5f * metrics.density).roundToInt())
-}
+fun shelfCoverWidthPx(metrics: DisplayMetrics): Int =
+    ((metrics.widthPixels / metrics.density - ScreenMargin.value * 2) / COLUMNS * COVER_OF_COLUMN * metrics.density).roundToInt()
 
 @Composable
 fun ShelfScreen(
@@ -136,60 +150,89 @@ fun ShelfScreen(
     var menuFor by remember { mutableStateOf<ShelfItem?>(null) }
     val scan = ui.scan
     val message: Pair<String, (() -> Unit)?>? = when {
-        // 已经有书时扫描（下拉刷新）不换掉书架，只在顶栏写一句：整屏换成提示再换回来，墨水屏要多刷两次
-        scan is ScanState.Running && items.isEmpty() -> (if (scan.total > 0) "正在扫描 ${scan.done}/${scan.total}" else "正在扫描") to null
+        // 已经有书时扫描（下拉刷新）不换掉书架，只在搜索框里写一句：整屏换成提示再换回来，墨水屏要多刷两次
+        scan is ScanState.Running && items.isEmpty() && ui.query.isNullOrBlank() -> (if (scan.total > 0) "正在扫描 ${scan.done}/${scan.total}" else "正在扫描") to null
         !ui.hasLibraryRoot -> "在设置里选择书库文件夹" to onOpenSettings
         scan is ScanState.Failed && items.isEmpty() -> scan.message to onOpenSettings
         items.isEmpty() -> (if (ui.query.isNullOrBlank()) "书库里没有 EPUB" else "没有匹配的书") to null
         else -> null
     }
-    // 顶栏常驻（用户 2026-11-03）：顶层是搜索框（最右是设置），套内是「← 套名」。顶层书架在第一屏再下拉 = 刷新书架（重新扫描），扫描时搜索框里写一句
-    val status = when {
-        message != null -> null
-        scan is ScanState.Running -> "正在刷新书架…"   // 不写进度数字：每变一次就局刷一次顶栏
-        scan is ScanState.Failed -> scan.message
-        else -> null
+    // 主书架默认只有书（用户 2026-12-26，取代 11-03 的常驻）：下拉才露出搜索框（右端是设置），上滑 / 翻屏 / 返回键收起。
+    // 露出来以后再下拉 = 刷新书架（用户 2026-12-28，取代每次回到书架自动扫一遍）。
+    // 出了提示语（没选书库、没有书）时一直在，否则没有别的路去设置
+    val home = ui.seriesName == null && ui.query == null
+    var barShown by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = !home || barShown) {
+        when {
+            ui.query != null -> vm.closeSearch()
+            ui.seriesName != null -> vm.closeSeries()
+            else -> barShown = false
+        }
     }
 
-    BackHandler(enabled = ui.query != null || ui.seriesName != null) {
-        if (ui.query != null) vm.closeSearch() else vm.closeSeries()
+    val searchPill = @Composable {
+        SearchPill(
+            hint = when {
+                message != null -> ""
+                scan is ScanState.Running -> "正在刷新书架…"   // 不写进度数字：每变一次就局刷一次
+                scan is ScanState.Failed -> scan.message
+                else -> ""
+            },
+            onSearch = { barShown = false; vm.startSearch() },
+            onSettings = onOpenSettings,
+        )
     }
-
     Box(Modifier.fillMaxSize().background(Color.White).stableSystemBarsPadding().imePadding()) {
         Column(Modifier.fillMaxSize()) {
             when {
                 ui.query != null -> SearchBar(initial = ui.query, onQuery = vm::setQuery, onClose = vm::closeSearch)
                 ui.seriesName != null -> SeriesBar(ui.seriesName, onBack = vm::closeSeries)
-                else -> SearchPill(hint = status.orEmpty(), onSearch = vm::startSearch, onSettings = onOpenSettings)
+                message != null -> searchPill()
             }
-            Box(Modifier.fillMaxSize()) {
+            // 上下滑只管搜索框和刷新，在哪一屏、从哪里起手（包括搜索框上）都行；左右滑翻屏在 PagedGrid 里
+            val barVisible = barShown || message != null
+            Box(
+                Modifier.fillMaxSize().verticalPageSwipe(home, barVisible) { turn ->
+                    when {
+                        !home -> Unit
+                        turn > 0 -> barShown = false
+                        barVisible -> vm.rescan()
+                        else -> barShown = true
+                    }
+                },
+            ) {
                 if (message != null) {
                     CenterText(message.first, message.second)
                 } else {
                     PagedGrid(
                         items = items,
                         // 置顶标记只在顶层画：顶层的顺序才受置顶影响
-                        isPinned = { topLevel && ui.query == null && it.key in ui.pinned },
-                        // 顶层书架封面下是进度条：书名封面上已经有了。套内（区别只在「卷01」）和搜索（要看哪个字匹配上）仍写书名
-                        progressOf = if (ui.seriesName == null && ui.query == null) { item -> shelfProgress(item, reads) } else null,
+                        isPinned = { home && it.key in ui.pinned },
+                        // 主书架给搜索框留出它的位置：露出来时书一动不动，只局刷那一条
+                        headroom = if (home) ShelfBarHeight + BarBelowPill else null,
+                        // 主书架只有封面和搁板；套内（区别只在「卷01」）和搜索（要看哪个字匹配上）写书名
+                        showTitles = !home,
+                        // 进度不画出来，只给读屏念
+                        progressOf = { item -> if (home) shelfProgress(item, reads) else null },
                         page = ui.page,
-                        onPage = vm::setPage,
-                        onPullDownAtTop = { if (topLevel && ui.query == null) vm.rescan() },
+                        onPage = { barShown = false; vm.setPage(it) },
                         onClick = { item ->
                             when (item) {
                                 is ShelfItem.Single -> onOpenBook(item.book)
-                                is ShelfItem.Set -> vm.openSeries(item.series.id)
+                                is ShelfItem.Set -> { barShown = false; vm.openSeries(item.series.id) }
                             }
                         },
                         onLongClick = { menuFor = it },
                     )
+                    if (home && barShown) searchPill()
                 }
             }
         }
         menuFor?.let { item ->
             // 顶层：置顶 / 移出；套内：移出这一卷；搜索：结果里也有不在书架上的书，按它现在的状态给「加入」或「移出」
             val actions = buildList {
-                if (topLevel && ui.query == null) {
+                if (home) {
                     val pinned = item.key in ui.pinned
                     add(ShelfAction(if (pinned) "取消置顶" else "置顶") { vm.setPinned(item, !pinned) })
                 }
@@ -203,7 +246,7 @@ fun ShelfScreen(
 
 /**
  * 顶层书架的搜索框（用户 2026-11-03，参考微信读书）：圆角胶囊，左 🔍、最右设置齿轮，不写提示语、不画竖线（用户 2026-11-03：都知道怎么搜）。点框 = 进搜索。
- * 扫描时框里写一句「正在刷新书架…」：不另占位置，也不写进度数字（每变一次就局刷一次）。
+ * 平时收着，下拉才出现（用户 2026-12-26）。[hint]：正在刷新 / 扫描失败时写一句。
  */
 @Composable
 private fun SearchPill(hint: String, onSearch: () -> Unit, onSettings: () -> Unit) {
@@ -334,47 +377,49 @@ private fun CenterText(text: String, onClick: (() -> Unit)? = null) {
 }
 
 /**
- * 整屏分页网格（4 列 × 3 行）：不滚动，上下滑翻屏，瞬切（SPEC §2.6）。右边距里一道滚动提示条（[PageScrollbar]）说明在第几屏，点它的上 / 下半也能翻。
- * 封面下写书名；[progressOf] 非 null（顶层）时书名上方再画一道进度线。
+ * 整屏分页网格（3 列 × 3 行，用户 2026-12-26，原 4 列）：不滚动，左右滑翻屏（用户 2026-12-28，原上下滑），瞬切（SPEC §2.6）。最后一行下面的留白里一排圆点（[PageDots]）说明在第几屏，点它的左 / 右半也能翻。
+ * 每行一块搁板，封面立在板上，板下只有 [showTitles] 时才写书名。
+ * [headroom] 非 null = 网格从屏幕顶上开始，第一行上方至少留这么高（主书架的搜索框浮在这里）。空行也画板：翻屏时搁板不动，只换书。
  */
 @Composable
 private fun PagedGrid(
     items: List<ShelfItem>,
     isPinned: (ShelfItem) -> Boolean,
-    progressOf: ((ShelfItem) -> Float?)?,
+    headroom: Dp?,
+    showTitles: Boolean,
+    progressOf: (ShelfItem) -> Float?,
     page: Int,
     onPage: (Int) -> Unit,
-    onPullDownAtTop: () -> Unit,
     onClick: (ShelfItem) -> Unit,
     onLongClick: (ShelfItem) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        // 封面下的说明：顶层是进度线 + 一行书名，套内 / 搜索只有书名。封面尺寸由宽度定（三种视图一样大），说明省下的高度归入留白
         val titleHeight = with(LocalDensity.current) { TitleLine.toDp() }
-        val captionHeight = if (progressOf != null) CoverToProgress + ProgressBarHeight + ProgressToTitle + titleHeight
-            else CoverToCaption + titleHeight
-        val widthBound = (maxWidth - ScreenMargin * 2 - ColumnGap * (COLUMNS - 1)) / COLUMNS
+        val captionHeight = BoardHeight + if (showTitles) BoardToTitle + titleHeight else 0.dp
+        val widthBound = (maxWidth - ScreenMargin * 2) / COLUMNS * COVER_OF_COLUMN
         val heightBudget = maxHeight
         fun coverWidthFor(rows: Int) =
-            minOf(widthBound, (heightBudget - MinRowGap * (rows + 1) - captionHeight * rows) / (1.5f * rows))
+            minOf(widthBound, (heightBudget - (headroom ?: MinRowGap) - MinRowGap * (rows - 1) - MinBottomGap - captionHeight * rows) / (MAX_COVER_RATIO * rows))
         val rows = (MAX_ROWS downTo 1).firstOrNull { coverWidthFor(it) >= MinCoverWidth } ?: 1
         val coverWidth = coverWidthFor(rows)
-        val coverHeight = coverWidth * 1.5f
+        val coverHeight = coverWidth * MAX_COVER_RATIO   // 每格按最高的书留位
 
         val perPage = rows * COLUMNS
         val pageCount = ((items.size + perPage - 1) / perPage).coerceAtLeast(1)
         val current = page.coerceIn(0, pageCount - 1)
-        // 封面通常是宽度顶满、高度有余：余量均分到网格上方、行间、下方这 rows + 1 段。
-        // 顶栏里搜索框下面本来就有一截空（[BarBelowPill]），算进上方那段，看上去「框底 → 封面顶」和行间一样宽
+        // 高度的余量均分到网格上方、行间、下方这 rows + 1 段。
+        // 搜索时框下面本来就有一截空（[BarBelowPill]），算进上方那段，看上去「框底 → 封面顶」和行间一样宽
         val content = (coverHeight + captionHeight) * rows
-        val gap = (maxHeight + BarBelowPill - content) / (rows + 1)
-        val topGap = (gap - BarBelowPill).coerceAtLeast(MinRowGap)
+        val above = if (headroom == null) BarBelowPill else 0.dp
+        val evenGap = (maxHeight + above - content) / (rows + 1)
+        // 写书名的视图留白少：先保证底下放得开圆点，剩下的再均分
+        val titledGap = minOf(evenGap, (maxHeight + above - content - MinBottomGap) / rows)
+        val topGap = if (headroom == null) (titledGap - above).coerceAtLeast(MinRowGap) else evenGap.coerceAtLeast(headroom)
+        val gap = if (headroom == null) titledGap else (maxHeight - content - topGap) / rows
+        val bottomGap = maxHeight - topGap - content - gap * (rows - 1)
         val go = { delta: Int ->
             val target = current + delta
-            when {
-                target in 0 until pageCount -> onPage(target)
-                target < 0 -> onPullDownAtTop()   // 已经在第一屏还往下拉
-            }
+            if (target in 0 until pageCount) onPage(target)
         }
 
         // 相邻两屏的封面提前进内存缓存，翻屏时首帧就是完整画面，不会先空框再补图
@@ -386,30 +431,29 @@ private fun PagedGrid(
                 .forEach { context.imageLoader.enqueue(coverRequest(context, it)) }
         }
 
-        Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().horizontalPageSwipe(current, pageCount) { go(it) }) {   // 留白处也能滑
             Column(
                 Modifier
                     .fillMaxSize()
-                    .verticalPageSwipe(current, pageCount) { go(it) }   // 留白处也能滑
                     .padding(start = ScreenMargin, end = ScreenMargin, top = topGap),
             ) {
                 val start = current * perPage
                 for (r in 0 until rows) {
                     if (r > 0) Spacer(Modifier.height(gap))
-                    // 空位也占格：不满一行时封面仍然贴左按列对齐
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    // 空位也占格：不满一行时仍按列对齐。书到板端是列间距的一半
+                    Row(Modifier.fillMaxWidth().height(coverHeight + captionHeight).board(coverHeight), horizontalArrangement = Arrangement.SpaceAround) {
                         for (c in 0 until COLUMNS) {
                             val item = items.getOrNull(start + r * COLUMNS + c)
-                            if (item != null) Cell(item, isPinned(item), progressOf, coverWidth, coverHeight, onLongClick = { onLongClick(item) }) { onClick(item) }
+                            if (item != null) Cell(item, isPinned(item), showTitles, progressOf(item), coverWidth, coverHeight, onLongClick = { onLongClick(item) }) { onClick(item) }
                             else Spacer(Modifier.width(coverWidth))
                         }
                     }
                 }
             }
             if (pageCount > 1) {
-                PageScrollbar(
+                PageDots(
                     current, pageCount,
-                    Modifier.align(Alignment.TopEnd).padding(top = topGap, bottom = gap).width(ScreenMargin).fillMaxHeight(),
+                    Modifier.align(Alignment.BottomCenter).padding(horizontal = ScreenMargin).fillMaxWidth().height(bottomGap),
                 ) { go(it) }
             }
         }
@@ -421,9 +465,8 @@ private fun PagedGrid(
  * 反相根本来不及显示，只多一帧。白页本身就是「点中了」的反馈。
  */
 @Composable
-private fun Cell(item: ShelfItem, pinned: Boolean, progressOf: ((ShelfItem) -> Float?)?, coverWidth: Dp, coverHeight: Dp, onLongClick: () -> Unit, onClick: () -> Unit) {
+private fun Cell(item: ShelfItem, pinned: Boolean, showTitle: Boolean, progress: Float?, coverWidth: Dp, coverHeight: Dp, onLongClick: () -> Unit, onClick: () -> Unit) {
     // 给读屏合成一句：书名、册数和进度（子元素的文字不再单独读）
-    val progress = progressOf?.invoke(item)
     val description = buildString {
         if (pinned) append("置顶，")
         append(item.title)
@@ -439,13 +482,18 @@ private fun Cell(item: ShelfItem, pinned: Boolean, progressOf: ((ShelfItem) -> F
                 onLongClick("更多操作") { onLongClick(); true }
             },
     ) {
-        Box(Modifier.size(coverWidth, coverHeight)) {
+        // 这一格按最高的封面留位，书贴着底边（搁板）放
+        Box(Modifier.size(coverWidth, coverHeight), contentAlignment = Alignment.BottomStart) {
+            val badges: @Composable BoxScope.() -> Unit = {
+                if (pinned) PinBadge(Modifier.align(Alignment.TopStart).padding(BadgeInset))
+                if (item is ShelfItem.Set) CountBadge(item.count, Modifier.align(Alignment.TopEnd).padding(BadgeInset))
+            }
             val path = item.coverPath
             if (path != null) {
-                Cover(path, Modifier.fillMaxSize())
+                Cover(path, badges)
             } else {
                 // 占位封面：白底黑字书名，像一张只有字的素封面
-                Box(Modifier.fillMaxSize().border(OnePx, EdgeGray, CoverShape)) {
+                Box(Modifier.size(coverWidth, coverWidth * BLANK_COVER_RATIO).bookBody()) {
                     Text(
                         item.title,
                         Modifier.padding(10.dp),
@@ -455,60 +503,78 @@ private fun Cell(item: ShelfItem, pinned: Boolean, progressOf: ((ShelfItem) -> F
                         maxLines = 6,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    badges()
                 }
             }
-            if (pinned) PinBadge(Modifier.align(Alignment.TopStart).padding(BadgeInset))
-            if (item is ShelfItem.Set) CountBadge(item.count, Modifier.align(Alignment.TopEnd).padding(BadgeInset))
         }
-        if (progressOf != null) ProgressCaption(progress)
-        run {
-            // 中间省略：同一套的书名前缀相同、区别在末尾（「… - 卷01」），尾部省略会让一整屏看起来一模一样
-            Text(
-                item.title,
-                Modifier.padding(top = if (progressOf != null) ProgressToTitle else CoverToCaption),
-                color = CaptionGray,
-                fontSize = InkType.Caption,
-                lineHeight = TitleLine,
-                maxLines = 1,
-                overflow = TextOverflow.MiddleEllipsis,
-            )
-        }
+        // 搁板由整行一起画，这里只在书脚下压一道接触线：浅色封面也站得住
+        Canvas(Modifier.fillMaxWidth().height(BoardHeight)) { drawRect(SecondaryInk, size = Size(size.width, 1f)) }
+        // 中间省略：同一套的书名前缀相同、区别在末尾（「… - 卷01」），尾部省略会让一整屏看起来一模一样
+        if (showTitle) Text(
+            item.title,
+            Modifier.padding(top = BoardToTitle),
+            color = CaptionGray,
+            fontSize = InkType.Caption,
+            lineHeight = TitleLine,
+            maxLines = 1,
+            overflow = TextOverflow.MiddleEllipsis,
+        )
     }
 }
 
 /**
- * 封面下的极简进度：贴着封面下沿、和封面同宽的一道线，不写数字（用户 2026-11-03）。
- * 读过的部分是 2dp 圆头黑线，没读的部分是一串浅灰（[EdgeGray]）圆点（用户 2026-11-03：不要「方框」似的整条灰底轨；12-09 虚线改圆点）。
- * 没读的部分要画出来：只有黑段时 1% 只是封面下一个黑点，看着像污渍（用户 2026-10-29）。读过一点的黑段至少 [MinProgressFill]。
- * [progress] 为 null（没读过）时什么都不画，但仍占位，封面上下对齐不变。
+ * 把一张封面画成一本有厚度的书，只用几根 1px 线：封面左缘一道书脊压痕（一暗一亮，深浅封面上都看得见）；
+ * 右边在封面之外露出书口——白底、[PAGE_EDGES] 层线，最外一层深一点是封底，越往后上下各收一点（近大远小，和搁板同一个视角）。
+ * 试过把页边画在书的上方：像一叠文件夹。
  */
 @Composable
-private fun ProgressCaption(progress: Float?) {
-    Canvas(Modifier.fillMaxWidth().padding(top = CoverToProgress).height(ProgressBarHeight)) {
-        if (progress == null) return@Canvas
-        val read = size.width * (if (progress > 0f) progress.coerceIn(MinProgressFill, 1f) else 0f)
-        val y = size.height / 2
-        val cap = size.height / 2
-        // 已读：圆头实线（和封面圆角同一种语气）；圆头不出头，两端收在 [0, read] 里
-        if (read > 0f) drawLine(
-            Color.Black, Offset(cap, y), Offset((read - cap).coerceAtLeast(cap), y),
-            strokeWidth = size.height, cap = StrokeCap.Round,
+private fun Modifier.bookBody(): Modifier = this
+    .drawBehind {
+        val pitch = PageEdgePitch.roundToPx().toFloat()
+        val depth = pitch * PAGE_EDGES
+        val top = CoverCorner.toPx() * 0.6f   // 从封面圆角收完的地方开始
+        fun topAt(d: Float) = top + d / 2
+        fun bottomAt(d: Float) = size.height - d / 3
+        drawPath(
+            Path().apply {
+                moveTo(size.width, topAt(0f)); lineTo(size.width + depth, topAt(depth))
+                lineTo(size.width + depth, bottomAt(depth)); lineTo(size.width, bottomAt(0f)); close()
+            },
+            Color.White,
         )
-        // 未读：一串灰圆点（用户 2026-12-09，取代方头虚线：12 道虚线一排排像尺子）。从右端往回排，各格的点尾对齐；紧挨黑段处空一格
-        val dot = ProgressDotSize.toPx() / 2
-        val pitch = ProgressDotPitch.toPx()
-        val from = if (read > 0f) read + pitch - dot * 2 else 0f
-        var x = size.width - dot
-        while (x - dot >= from) {
-            drawCircle(EdgeGray, dot, Offset(x, y))
-            x -= pitch
+        for (i in 1..PAGE_EDGES) {
+            val d = pitch * i
+            drawRect(if (i < PAGE_EDGES) EdgeGray else SecondaryInk, Offset(size.width + d - 1f, topAt(d)), Size(1f, bottomAt(d) - topAt(d)))
         }
+        drawLine(SecondaryInk, Offset(size.width, topAt(0f)), Offset(size.width + depth, topAt(depth)), strokeWidth = 1f)
+        drawLine(SecondaryInk, Offset(size.width, bottomAt(0f)), Offset(size.width + depth, bottomAt(depth)), strokeWidth = 1f)
     }
-}
+    .clip(CoverShape)
+    .border(OnePx, EdgeGray, CoverShape)
+    .drawWithContent {
+        drawContent()
+        val x = SpineCrease.roundToPx().toFloat()
+        drawRect(Color.Black, Offset(x, 1f), Size(1f, size.height - 1f), alpha = 0.45f)
+        drawRect(Color.White, Offset(x + 1f, 1f), Size(1f, size.height - 1f), alpha = 0.55f)
+    }
 
-private val ProgressDotSize = 2.dp     // 和黑线同粗：1.5dp 的 #999 点在彩膜上发虚
-private val ProgressDotPitch = 6.dp
-private const val MinProgressFill = 0.03f
+/**
+ * 一行的搁板，书脚在 [top]：白色台面（后缘略窄的梯形，只勾 1px 细线）+ 一道实灰板沿，板沿底边 1px 深线收口。
+ * 立体感全靠这几笔平涂，不用阴影和渐变——彩膜上会抖成脏点。横线都取整到像素，不发虚。
+ * 试过：整条涂灰（又重又像滚动条）、上下两道线的空心板（像双划线，没有进深）、把进度涂在板沿上（一排黑块，杂乱）。
+ */
+private fun Modifier.board(top: Dp): Modifier = drawBehind {
+    val base = top.roundToPx()
+    val back = (base - BoardBehind.roundToPx()).toFloat()
+    val bottom = (base + BoardHeight.roundToPx()).toFloat()
+    val lip = bottom - BoardLip.roundToPx()
+    val taper = BoardTaper.roundToPx().toFloat()
+    drawRect(EdgeGray, Offset(taper, back), Size(size.width - taper * 2, 1f))
+    drawLine(EdgeGray, Offset(taper, back + 0.5f), Offset(0.5f, lip), strokeWidth = 1f)
+    drawLine(EdgeGray, Offset(size.width - taper, back + 0.5f), Offset(size.width - 0.5f, lip), strokeWidth = 1f)
+    drawRect(EdgeGray, Offset(0f, lip), Size(size.width, bottom - lip))
+    drawRect(SecondaryInk, Offset(0f, bottom - 1f), Size(size.width, 1f))
+}
 
 /**
  * 置顶标记（用户 2026-12-05）：封面左上角，和右上角的册数角标同一套样子（白底黑边圆），里面一枚斜着的图钉。
@@ -551,33 +617,25 @@ private fun CountBadge(count: Int, modifier: Modifier) {
 }
 
 /**
- * 缩略图在扫描时已经裁成 2:3、缩到这一格的像素（[shelfCoverSizePx]）并按墨水屏调过色，这里 1:1 贴上；
- * Crop 只在矮窗口（键盘弹出）封面缩小时才真正起作用。
- * 1px 浅灰描边压在槽位最外一圈：浅色封面靠它和白底分开，又不像黑框那样把封面「框死」（微信读书也是浅灰细边）。
- * 加载完成前什么都不画，不闪空框。
+ * 缩略图在扫描时已经缩到书架上的像素宽（[shelfCoverWidthPx]）、按墨水屏调过色，这里 1:1 贴上，高度就是图的高度；
+ * 只有矮窗口（键盘弹出）才等比缩小。
+ * 1px 浅灰描边压在最外一圈：浅色封面靠它和白底分开，又不像黑框那样把封面「框死」（微信读书也是浅灰细边）。
+ * 加载完成前什么都不画（尺寸未知，角标也等着），不闪空框。
  */
 @Composable
-private fun Cover(path: String, modifier: Modifier) {
+private fun Cover(path: String, badges: @Composable BoxScope.() -> Unit) {
     val painter = rememberAsyncImagePainter(coverRequest(LocalContext.current, path))
-    Image(
-        painter = painter,
-        contentDescription = null,
-        modifier = modifier.clip(CoverShape).drawWithContent {
-            drawContent()
-            if (painter.intrinsicSize.isSpecified) {
-                val stroke = 1f
-                val r = CoverCorner.toPx() - stroke / 2
-                drawRoundRect(
-                    color = EdgeGray,
-                    topLeft = Offset(stroke / 2, stroke / 2),
-                    size = Size(size.width - stroke, size.height - stroke),
-                    cornerRadius = CornerRadius(r, r),
-                    style = Stroke(stroke),
-                )
-            }
-        },
-        contentScale = ContentScale.Crop,
-    )
+    val loaded = painter.intrinsicSize.isSpecified
+    Box {
+        Image(
+            painter = painter,
+            contentDescription = null,
+            // 没加载好时 Image 会撑满整格，描边就成了一个空框
+            modifier = if (loaded) Modifier.bookBody() else Modifier,
+            contentScale = ContentScale.Fit,
+        )
+        if (loaded) badges()
+    }
 }
 
 /** 缩略图本身就是展示像素，按原尺寸解码（不缩放），缓存 key 才能和预取的请求对上。 */

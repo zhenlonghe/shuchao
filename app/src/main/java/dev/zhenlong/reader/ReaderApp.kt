@@ -19,6 +19,7 @@ import dev.zhenlong.reader.dict.Dictionaries
 import coil.imageLoader
 import dev.zhenlong.reader.scan.LibraryScanner
 import dev.zhenlong.reader.scan.ScanState
+import dev.zhenlong.reader.ui.SHELF_PAGE_ITEMS
 import dev.zhenlong.reader.ui.coverRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,8 +47,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
-
-private const val FIRST_SCREEN_ITEMS = 12   // 书架一屏 4×3
 
 class ReaderApp : Application() {
     val db by lazy { AppDatabase.open(this) }
@@ -169,7 +168,11 @@ class ReaderApp : Application() {
      * 而不是先出文字、下一帧再补图（墨水屏上是两次刷新）。
      */
     private fun firstScreenCovers(library: Library, reads: Map<String, ReadState>): List<String> =
-        arrangeByRecent(library.top, reads, library.pinned).take(FIRST_SCREEN_ITEMS).mapNotNull { it.coverPath }
+        arrangeByRecent(library.top, reads, library.pinned).take(SHELF_PAGE_ITEMS).mapNotNull { it.coverPath }
+
+    /** 进一套之前：先把它第一屏的封面读进内存，切过去就是完整的一屏，不会先空板再补图。 */
+    suspend fun preloadSeries(id: String) =
+        preloadCovers(library.value?.bySeries?.get(id).orEmpty().take(SHELF_PAGE_ITEMS).mapNotNull { it.coverPath })
 
     private suspend fun preloadCovers(paths: List<String>) = coroutineScope {
         paths.map { path -> async { imageLoader.execute(coverRequest(this@ReaderApp, path)) } }.awaitAll()

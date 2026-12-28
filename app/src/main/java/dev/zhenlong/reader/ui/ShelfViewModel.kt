@@ -15,6 +15,7 @@ import dev.zhenlong.reader.data.ShelfItem
 import dev.zhenlong.reader.data.ShelfMark
 import dev.zhenlong.reader.scan.ScanState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -84,16 +85,26 @@ class ShelfViewModel(app: Application) : AndroidViewModel(app) {
             seriesId != null -> lib.bySeries.getValue(seriesId) to nav.seriesPage
             else -> lib.top to nav.topPage
         }
-        return ShelfUi(settings.libraryRootUri != null, scan, seriesId?.let(lib.seriesNames::get), nav.query, items, lib.reads, page, lib.pinned, lib.hidden)
+        // 已经有书时只说「在扫描」，进度数字不往界面上送：书架不跟着反复重组
+        val shown = if (scan is ScanState.Running && lib.all.isNotEmpty()) ScanState.Running(0, 0) else scan
+        return ShelfUi(settings.libraryRootUri != null, shown, seriesId?.let(lib.seriesNames::get), nav.query, items, lib.reads, page, lib.pinned, lib.hidden)
     }
 
-    fun openSeries(id: String) = nav.update { it.copy(seriesId = id, seriesPage = 0) }
+    private var opening: Job? = null
+
+    fun openSeries(id: String) {
+        opening?.cancel()   // 连点两套：只进后点的那一套
+        opening = viewModelScope.launch {
+            reader.preloadSeries(id)
+            nav.update { it.copy(seriesId = id, seriesPage = 0) }
+        }
+    }
     fun closeSeries() = nav.update { it.copy(seriesId = null) }
     fun startSearch() = nav.update { it.copy(query = "", searchPage = 0) }
     fun setQuery(q: String) = nav.update { it.copy(query = q, searchPage = 0) }
     fun closeSearch() = nav.update { it.copy(query = null) }
 
-    /** 第一屏再下拉：重新扫描书库（增量，没变的书不重读）。扫描中再拉会被忽略。 */
+    /** 搜索框露出来后再下拉：重新扫描书库（增量，没变的书不重读）。扫描中再拉会被忽略。 */
     fun rescan() {
         reader.settings.value?.libraryRootUri?.let { reader.startScan(android.net.Uri.parse(it)) }
     }

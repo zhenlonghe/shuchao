@@ -16,7 +16,9 @@ import dev.zhenlong.reader.data.Book
 import dev.zhenlong.reader.data.BookKind
 import dev.zhenlong.reader.data.LibraryDao
 import dev.zhenlong.reader.data.Series
-import dev.zhenlong.reader.ui.shelfCoverSizePx
+import dev.zhenlong.reader.ui.MAX_COVER_RATIO
+import dev.zhenlong.reader.ui.MIN_COVER_RATIO
+import dev.zhenlong.reader.ui.shelfCoverWidthPx
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -68,7 +70,7 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
     private val coverDir = File(context.filesDir, "covers")
     // 缩略图的处理方式变了就改版本号：下次扫描全部重做（见 doScan），ReaderApp 启动时发现版本不对会主动扫一次
     private val thumbVersionMarker = File(coverDir, ".v$THUMB_VERSION")
-    private val thumbSize = shelfCoverSizePx(context.resources.displayMetrics)
+    private val thumbWidth = shelfCoverWidthPx(context.resources.displayMetrics)
     private val order = NaturalOrder()
     private val parseDispatcher = Dispatchers.IO.limitedParallelism(PARSE_PARALLELISM)
     private val walkDispatcher = Dispatchers.IO.limitedParallelism(WALK_PARALLELISM)
@@ -82,7 +84,7 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
     /** 缩略图是旧版处理方式生成的（升级后第一次启动）。 */
     fun thumbnailsOutdated(): Boolean = !thumbVersionMarker.exists()
 
-    /** 只在用户操作（选目录 / 点重新扫描）和升级后重做缩略图时调用。已在扫描中则忽略。 */
+    /** 只在用户操作（选目录 / 点重新扫描 / 书架下拉刷新）和升级后重做缩略图时调用。已在扫描中则忽略。 */
     suspend fun scan(root: Uri) {
         if (!mutex.tryLock()) return
         try {
@@ -302,7 +304,7 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
 
     /**
      * 封面缩略图按 Kaleido 彩色墨水屏「印」出来，而不是存一张原图让显示时再缩：
-     * 1. 裁成 2:3、缩到书架上封面的实际像素（本机 212×318）——显示时 1:1 贴上去，不再二次重采样，笔画最实；
+     * 1. 保持原书比例（太瘦长 / 太扁的才裁），缩到书架上封面的实际像素宽——显示时 1:1 贴上去，不再二次重采样，笔画最实；
      * 2. 保留彩色（用户 2026-10-28 明确要彩色，不做灰度），饱和度略抬——彩膜把颜色压灰，原样存会发闷；
      * 3. 固定一条 γ=0.85 的曲线抬中间调，补回彩膜吃掉的亮度；黑还是黑、白还是白。
      *    试过按每张图的亮度分位自动色阶：白字不到 0.5% 像素的深色封面会被整张拉亮 1.5 倍，变成另一张图，撤了。
@@ -311,7 +313,9 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
-        val (tw, th) = thumbSize
+        val tw = thumbWidth
+        val ratio = (bounds.outHeight.toFloat() / bounds.outWidth).coerceIn(MIN_COVER_RATIO, MAX_COVER_RATIO)
+        val th = (tw * ratio).roundToInt()
         // 采样到仍不小于目标的最大倍率，再双线性缩放一次；一步到位的缩放比例最多 2×，不会混叠
         var sample = 1
         while (bounds.outWidth / (sample * 2) >= tw && bounds.outHeight / (sample * 2) >= th) sample *= 2
@@ -356,7 +360,7 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
         const val PARSE_PARALLELISM = 4
         const val WALK_PARALLELISM = 8
         const val PROGRESS_INTERVAL_MS = 300L
-        const val THUMB_VERSION = 5   // 1 = 320px 宽原图；2 = 灰度（撤）；3/4 = 自动色阶（撤）；5 = 书架实际像素、彩色、饱和度 1.25、γ0.85
+        const val THUMB_VERSION = 8   // 1 = 320px 宽原图；2 = 灰度（撤）；3/4 = 自动色阶（撤）；5 = 书架实际像素、彩色、饱和度 1.25、γ0.85；8 = 原书比例，不再统一裁 2:3（7 = 加后仰 5° 透视，撤了）
         const val GAMMA = 0.85f
         val GAMMA_LUT = IntArray(256) { ((it / 255f).pow(GAMMA) * 255f).roundToInt() }
         const val SATURATION = 1.25f
