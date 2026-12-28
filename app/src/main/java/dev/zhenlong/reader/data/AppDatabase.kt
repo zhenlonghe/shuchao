@@ -48,6 +48,15 @@ interface LibraryDao {
     @Upsert
     suspend fun upsertBooks(books: List<Book>)
 
+    /** 扫描结果落库。扫描期间用户可能正在读书：阅读状态以库里当前的为准，不用扫描开始时读到的旧值盖回去。 */
+    @Transaction
+    suspend fun saveScanned(books: List<Book>) {
+        for (batch in books.chunked(500)) {
+            val current = booksByIds(batch.map { it.id }).associateBy { it.id }
+            upsertBooks(batch.map { it.withReadStateOf(current[it.id]) })
+        }
+    }
+
     @Upsert
     suspend fun upsertSeries(series: List<Series>)
 
@@ -99,11 +108,13 @@ interface LibraryDao {
     suspend fun clearBooks()
 
     /**
-     * 扫描收尾：消失的书挪进 [LostBook]，整表替换 Series（Series 无用户状态，可整体重建），
+     * 扫描收尾：先写下最后一批书 [scanned] 和老书补算的指纹（只改那一列，不整行写回）；消失的书挪进 [LostBook]，整表替换 Series（Series 无用户状态，可整体重建），
      * 再给消失的书在现有的书里找同一本，找到就把阅读状态接过去。一个事务：中途被杀不会只做一半。
      */
     @Transaction
-    suspend fun finishScan(removedBookIds: List<String>, series: List<Series>) {
+    suspend fun finishScan(removedBookIds: List<String>, series: List<Series>, scanned: List<Book>, fingerprints: Map<String, String>) {
+        saveScanned(scanned)
+        saveFingerprints(fingerprints)
         for (ids in removedBookIds.chunked(500)) {
             upsertLost(booksByIds(ids).map { it.toLost() })
             deleteBooks(ids)

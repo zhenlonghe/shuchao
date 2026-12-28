@@ -103,9 +103,8 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
 
     private suspend fun doScan(root: Uri) {
         coverDir.mkdirs()
-        // 缩略图版本变了：所有书重新解析（封面要从 ZIP 里重新取），套的文件夹封面也全部重做
+        // 缩略图版本变了：所有书重新解析（封面要从 ZIP 里重新取）。旧图留到收尾再删，扫完之前书架还在用
         val rebuildThumbs = thumbnailsOutdated()
-        if (rebuildThumbs) coverDir.listFiles()?.forEach { if (it.name.startsWith("s_")) it.delete() }
 
         // 库是空的（重装、恢复出厂、换设备）而书库里有备份：先把阅读状态读回来，收尾时接到扫到的书上
         if (dao.hasNoUserState()) restoreBackup(root)
@@ -129,6 +128,8 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
 
         // 2. 增量解析：未变化的直接沿用，其余并行解析；按原顺序 await，落库和进度保持单线程
         val existing = dao.allBooks().associateBy { it.id }
+        // 重做缩略图时每本的封面路径都会变：攒到最后一次写，否则每落一批书架就换一次封面，墨水屏反复刷
+        val inBatches = !rebuildThumbs || existing.isEmpty()
         val scanTime = System.currentTimeMillis()   // 这次新进来的书共用一个加入时间：彼此之间仍按书名排
         val total = singles.size + seriesList.sumOf { it.books.size }
         var done = 0
@@ -136,6 +137,7 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
         _state.value = ScanState.Running(0, total)
 
         val seen = HashSet<String>(total * 2)
+        val keep = HashSet<String>()   // 在用的封面。按实际路径收：没变的书可能沿用旧文件名（b_<id>.jpg）
         val pending = ArrayList<Book>()
         val fingerprints = java.util.concurrent.ConcurrentHashMap<String, String>()   // 老书补算的指纹
         val seriesRows = ArrayList<Series>()
@@ -157,8 +159,9 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
             suspend fun collect(job: Deferred<Book>): Book {
                 val book = job.await()
                 if (book !== existing[book.id]) pending += book
-                if (pending.size >= BATCH) {
-                    dao.upsertBooks(pending.toList())
+                book.coverPath?.let { keep += it }
+                if (inBatches && pending.size >= BATCH) {
+                    dao.saveScanned(pending.toList())
                     pending.clear()
                 }
                 done++
@@ -186,16 +189,11 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
                 seriesRows += row.copy(coverPath = cover)
             }
         }
-        if (pending.isNotEmpty()) dao.upsertBooks(pending)
-        // 只改这一列：不能拿扫描开始时的整行写回去，这期间用户可能正在读书、进度已经往前走了
-        if (fingerprints.isNotEmpty()) dao.saveFingerprints(fingerprints)
 
-        // 3. 收尾：消失的书（改名 / 移动过的把阅读状态接到新文件上）、重建 Series、清理孤儿封面
+        // 3. 收尾：写完剩下的书、消失的书（改名 / 移动过的把阅读状态接到新文件上）、重建 Series、清理孤儿封面
         val removed = existing.keys - seen
-        dao.finishScan(removed.toList(), seriesRows)
-        val keep = HashSet<String>()
+        dao.finishScan(removed.toList(), seriesRows, pending, fingerprints)
         seriesRows.mapNotNullTo(keep) { it.coverPath }
-        seen.mapTo(keep) { bookCoverFile(it).path }
         coverDir.listFiles()?.forEach { if (it.path !in keep && !it.name.startsWith(".")) it.delete() }
         thumbVersionMarker.createNewFile()
     }
@@ -256,7 +254,7 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
                 meta = EpubMetaParser.parse(zip)
                 val entry = meta?.coverEntry?.let(zip.entries::get)
                 if (entry != null) {
-                    val out = bookCoverFile(id)
+                    val out = bookCoverFile(id, file.lastModified)
                     if (writeThumbnail(zip.readBytes(entry, MAX_COVER_BYTES), out)) coverPath = out.path
                 }
             }
@@ -264,7 +262,7 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
             // 坏文件照样上架（文件名做书名），打开时再报错
             Log.w(TAG, "parse failed: ${file.name}", e)
         }
-        if (coverPath == null) bookCoverFile(id).delete()
+        if (coverPath == null) bookCoverFile(id, file.lastModified).delete()
         return Book(
             id = id,
             fileUri = file.uri.toString(),
@@ -288,8 +286,8 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
     }
 
     private fun seriesCover(seriesId: String, file: FoundFile): String? {
-        // 文件名带 lastModified：没变就复用，变了旧文件在收尾时被清理
-        val out = File(coverDir, "s_${seriesId}_${file.lastModified}.jpg")
+        // 文件名带版本和 lastModified：没变就复用，变了旧文件在收尾时被清理
+        val out = File(coverDir, "s_v${THUMB_VERSION}_${seriesId}_${file.lastModified}.jpg")
         if (out.exists()) return out.path
         return try {
             val bytes = context.contentResolver.openInputStream(file.uri)!!.use { it.readBytes() }
@@ -300,7 +298,8 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
         }
     }
 
-    private fun bookCoverFile(bookId: String) = File(coverDir, "b_$bookId.jpg")
+    /** 文件名带版本和 lastModified：图变了路径就变，Coil 按路径判等，否则当前屏不会换新图。 */
+    private fun bookCoverFile(bookId: String, lastModified: Long) = File(coverDir, "b_v${THUMB_VERSION}_${bookId}_$lastModified.jpg")
 
     /**
      * 封面缩略图按 Kaleido 彩色墨水屏「印」出来，而不是存一张原图让显示时再缩：
@@ -329,9 +328,11 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
         Canvas(thumb).drawBitmap(scaled, -((sw - tw) / 2).toFloat(), -((sh - th) / 2).toFloat(), INK_PAINT)
         scaled.recycle()
         lift(thumb)
-        out.outputStream().use { thumb.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        // 先写临时文件再改名：写到一半进程被杀，留下的半张图不会被当成现成的封面一直复用（临时文件在收尾时清掉）
+        val tmp = File(out.path + ".tmp")
+        val written = tmp.outputStream().use { thumb.compress(Bitmap.CompressFormat.JPEG, 90, it) }
         thumb.recycle()
-        return true
+        return written && tmp.renameTo(out)
     }
 
     /** 原地套 γ 曲线（三通道同一条，色相不变）。 */

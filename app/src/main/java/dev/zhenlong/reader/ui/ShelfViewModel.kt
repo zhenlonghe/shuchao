@@ -96,13 +96,20 @@ class ShelfViewModel(app: Application) : AndroidViewModel(app) {
         opening?.cancel()   // 连点两套：只进后点的那一套
         opening = viewModelScope.launch {
             reader.preloadSeries(id)
-            nav.update { it.copy(seriesId = id, seriesPage = 0) }
+            // 刚点开搜索、没输字时也能点套：一并退出搜索，否则顶栏还是搜索框、返回要按两次
+            nav.update { it.copy(seriesId = id, seriesPage = 0, query = null) }
         }
     }
-    fun closeSeries() = nav.update { it.copy(seriesId = null) }
-    fun startSearch() = nav.update { it.copy(query = "", searchPage = 0) }
-    fun setQuery(q: String) = nav.update { it.copy(query = q, searchPage = 0) }
-    fun closeSearch() = nav.update { it.copy(query = null) }
+    fun closeSeries() = navigate { it.copy(seriesId = null) }
+    fun startSearch() = navigate { it.copy(query = "", searchPage = 0) }
+    fun setQuery(q: String) = navigate { it.copy(query = q, searchPage = 0) }
+    fun closeSearch() = navigate { it.copy(query = null) }
+
+    /** 先取消还在预读的那一套：否则预读完会把人拽进去、清掉刚输入的字。 */
+    private fun navigate(change: (Nav) -> Nav) {
+        opening?.cancel()
+        nav.update(change)
+    }
 
     /** 搜索框露出来后再下拉：重新扫描书库（增量，没变的书不重读）。扫描中再拉会被忽略。 */
     fun rescan() {

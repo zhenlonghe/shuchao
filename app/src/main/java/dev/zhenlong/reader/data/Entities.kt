@@ -40,6 +40,17 @@ data class Book(
     val fingerprint: String? = null,  // 内容指纹（[dev.zhenlong.reader.scan.ZipReader.fingerprint]，v8 起）：改名 / 移动后认出是同一本；"" = 文件是坏的，算不出；null = 还没算
 )
 
+/** 扫描结果配上库里当前那一行（[current]，null = 新书）的阅读状态。pageCount 不留：文件可能换了内容，页数未必还对。 */
+fun Book.withReadStateOf(current: Book?): Book = if (current == null) this else copy(
+    kind = current.kind,
+    kindOverride = current.kindOverride,
+    locatorJson = current.locatorJson,
+    pageIndex = current.pageIndex,
+    lastOpenedAt = current.lastOpenedAt,
+    progress = current.progress,
+    addedAt = current.addedAt,
+)
+
 /** 读过的一本书的阅读状态（Book 的几列）：书架的排序和进度条只看这个，读书时常驻订阅，比整个书库轻得多。 */
 data class ReadState(
     val id: String,

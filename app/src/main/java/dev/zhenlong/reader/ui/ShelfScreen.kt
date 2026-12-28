@@ -168,7 +168,8 @@ fun ShelfScreen(
     val home = ui.seriesName == null && ui.query == null
     var barShown by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = !home || barShown) {
+    // 有提示语时搜索框常驻，返回键收不起它：不拦，否则白白吞掉一次
+    BackHandler(enabled = !home || (barShown && message == null)) {
         when {
             ui.query != null -> vm.closeSearch()
             ui.seriesName != null -> vm.closeSeries()
@@ -496,8 +497,8 @@ private fun Cell(item: ShelfItem, pinned: Boolean, showTitle: Boolean, progress:
             if (path != null) {
                 Cover(path, badges)
             } else {
-                // 占位封面：白底黑字书名，像一张只有字的素封面
-                Box(Modifier.size(coverWidth, coverWidth * BLANK_COVER_RATIO).bookBody()) {
+                // 占位封面：白底黑字书名，像一张只有字的素封面。白底要自己铺：整行的搁板后缘线先画，会从透明的书身穿过来
+                Box(Modifier.size(coverWidth, coverWidth * BLANK_COVER_RATIO).bookBody().background(Color.White)) {
                     Text(
                         item.title,
                         Modifier.padding(10.dp),
