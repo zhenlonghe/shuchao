@@ -43,6 +43,9 @@ internal val EdgeGray = Color(0xFF999999)
  */
 internal val HeatLevels = listOf(Color.White, Color(0xFFAAAAAA), Color(0xFF777777), Color(0xFF444444), Color.Black)
 
+/** 书架上置顶的书签带（用户 2026-12-28）：书架上除封面外唯一的彩色。 */
+internal val RibbonRed = Color(0xFFA8321F)
+
 private val InkColors = lightColorScheme(
     primary = Color.Black,
     onPrimary = Color.White,

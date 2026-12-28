@@ -51,7 +51,7 @@ import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -104,6 +104,11 @@ private val BoardHeight = BoardFront + BoardLip   // 书脚以下占的高度
 private val SpineCrease = 3.5.dp
 private val PageEdgePitch = 1.6.dp     // 页边线的间距；最外一层是封底
 private const val PAGE_EDGES = 2
+// 置顶的书签带：从书脚垂下，长度从书脚算起（含搁板）。画法见 [ribbon]
+private val RibbonWidth = 7.dp
+private val RibbonLength = 18.dp
+private val RibbonNotch = 3.dp
+private val RibbonEnd = 16.dp          // 离封面右缘
 private val BoardToTitle = 8.dp        // 只有套内 / 搜索写书名；主书架板下什么都没有（用户 2026-12-26：只看封面，书名和进度都不要）
 private val MinRowGap = 8.dp          // 行间（以及网格上下）留白的下限；通常远大于此，见 PagedGrid
 private val MinBottomGap = 28.dp      // 最后一行下面放页码圆点（[PageDots]）：再矮就压到书名上了
@@ -485,7 +490,6 @@ private fun Cell(item: ShelfItem, pinned: Boolean, showTitle: Boolean, progress:
         // 这一格按最高的封面留位，书贴着底边（搁板）放
         Box(Modifier.size(coverWidth, coverHeight), contentAlignment = Alignment.BottomStart) {
             val badges: @Composable BoxScope.() -> Unit = {
-                if (pinned) PinBadge(Modifier.align(Alignment.TopStart).padding(BadgeInset))
                 if (item is ShelfItem.Set) CountBadge(item.count, Modifier.align(Alignment.TopEnd).padding(BadgeInset))
             }
             val path = item.coverPath
@@ -508,7 +512,10 @@ private fun Cell(item: ShelfItem, pinned: Boolean, showTitle: Boolean, progress:
             }
         }
         // 搁板由整行一起画，这里只在书脚下压一道接触线：浅色封面也站得住
-        Canvas(Modifier.fillMaxWidth().height(BoardHeight)) { drawRect(SecondaryInk, size = Size(size.width, 1f)) }
+        Canvas(Modifier.fillMaxWidth().height(BoardHeight)) {
+            drawRect(SecondaryInk, size = Size(size.width, 1f))
+            if (pinned) ribbon()
+        }
         // 中间省略：同一套的书名前缀相同、区别在末尾（「… - 卷01」），尾部省略会让一整屏看起来一模一样
         if (showTitle) Text(
             item.title,
@@ -577,28 +584,21 @@ private fun Modifier.board(top: Dp): Modifier = drawBehind {
 }
 
 /**
- * 置顶标记（用户 2026-12-05）：封面左上角，和右上角的册数角标同一套样子（白底黑边圆），里面一枚斜着的图钉。
+ * 置顶标记（用户 2026-12-28，取代封面左上角的图钉角标）：一条书签带从书脚垂下来，搭过搁板边沿，尾端剪成燕尾。
+ * 画在行间的留白里（超出这块画布的高度），不挡封面，深浅封面上都一样清楚。
  */
-@Composable
-private fun PinBadge(modifier: Modifier) {
-    Canvas(modifier.size(BadgeSize).background(Color.White, CircleShape).border(OnePx, Color.Black, CircleShape)) {
-        val u = size.minDimension / 26f   // 图形按 26dp 的格子设计，随 [BadgeSize] 等比缩放
-        rotate(45f) {
-            val cx = center.x
-            val top = center.y - 7.5f * u
-            // 钉帽 + 钉身（上窄下宽的梯形）+ 托盘 + 钉尖
-            drawRect(Color.Black, Offset(cx - 3.5f * u, top), Size(7f * u, 2f * u))
-            drawPath(
-                Path().apply {
-                    moveTo(cx - 2.2f * u, top + 2f * u); lineTo(cx + 2.2f * u, top + 2f * u)
-                    lineTo(cx + 3.2f * u, top + 8f * u); lineTo(cx - 3.2f * u, top + 8f * u); close()
-                },
-                Color.Black,
-            )
-            drawRect(Color.Black, Offset(cx - 5f * u, top + 8f * u), Size(10f * u, 1.6f * u))
-            drawLine(Color.Black, Offset(cx, top + 9.6f * u), Offset(cx, top + 15f * u), strokeWidth = 1.4f * u)
-        }
-    }
+private fun DrawScope.ribbon() {
+    val width = RibbonWidth.roundToPx().toFloat()
+    val left = size.width - RibbonEnd.roundToPx() - width
+    val top = 1f   // 让开书脚的接触线
+    val bottom = RibbonLength.roundToPx().toFloat()
+    drawPath(
+        Path().apply {
+            moveTo(left, top); lineTo(left + width, top); lineTo(left + width, bottom)
+            lineTo(left + width / 2, bottom - RibbonNotch.toPx()); lineTo(left, bottom); close()
+        },
+        RibbonRed,
+    )
 }
 
 /** 成套条目的册数：封面右上角一枚白底黑边的圆形角标，在深浅封面上都看得清；三位数会拉成胶囊。 */
