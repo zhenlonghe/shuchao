@@ -14,12 +14,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,7 +26,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
@@ -45,7 +42,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
@@ -104,6 +104,10 @@ private val BoardHeight = BoardFront + BoardLip   // 书脚以下占的高度
 private val SpineCrease = 3.5.dp
 private val PageEdgePitch = 1.6.dp     // 页边线的间距；最外一层是封底
 private const val PAGE_EDGES = 2
+// 一套（用户 2026-12-29，取代封面右上角的册数角标）：第一卷后面露出后几卷的书壳边，一卷比一卷往右错、矮一截。画法见 [volumesBehind]
+private const val MAX_BEHIND = 2       // 最多露两卷；只有两卷的套就露一卷
+private val VolumeShift = 4.dp
+private val VolumeDrop = 4.dp
 // 置顶的书签带：从书脚垂下，长度从书脚算起（含搁板）。画法见 [ribbon]
 private val RibbonWidth = 7.dp
 private val RibbonLength = 18.dp
@@ -113,8 +117,6 @@ private val BoardToTitle = 8.dp        // 只有套内 / 搜索写书名；主�
 private val MinRowGap = 8.dp          // 行间（以及网格上下）留白的下限；通常远大于此，见 PagedGrid
 private val MinBottomGap = 28.dp      // 最后一行下面放页码圆点（[PageDots]）：再矮就压到书名上了
 private val TitleLine = 19.sp         // 行高用 sp：跟随系统字号，说明文字不会被固定 dp 裁掉
-private val BadgeSize = 23.dp         // 封面宽约 112dp，角标约 1/5（2026-12-09 从 26 收一档：第一行一排置顶时白圈太密）；20dp 像个污点
-private val BadgeInset = 6.dp         // 往封面圆角里靠一点，角标和封面角是一组
 private val CaptionGray = SecondaryInk   // 说明文字压淡一档：封面是主角，黑字会和封面抢眼
 // 封面描边用 EdgeGray（对照微信读书：封面是浅灰细边，不是黑框）
 /**
@@ -193,7 +195,7 @@ fun ShelfScreen(
         Column(Modifier.fillMaxSize()) {
             when {
                 ui.query != null -> SearchBar(initial = ui.query, onQuery = vm::setQuery, onClose = vm::closeSearch)
-                ui.seriesName != null -> SeriesBar(ui.seriesName, onBack = vm::closeSeries)
+                ui.seriesName != null -> SeriesBar(ui.seriesName, items.size, onBack = vm::closeSeries)
                 message != null -> searchPill()
             }
             // 上下滑只管搜索框和刷新，在哪一屏、从哪里起手（包括搜索框上）都行；左右滑翻屏在 PagedGrid 里
@@ -265,10 +267,16 @@ private fun SearchPill(hint: String, onSearch: () -> Unit, onSettings: () -> Uni
     }
 }
 
-/** 进一套之后：「← 套名」，和搜索框一样高，进出一套时网格不上下跳。 */
+/** 进一套之后：「← 套名」，右端淡写册数（书架上只画成一套，不写数字），和搜索框一样高，进出一套时网格不上下跳。 */
 @Composable
-private fun SeriesBar(name: String, onBack: () -> Unit) {
-    TitleBar(name, onBack)
+private fun SeriesBar(name: String, count: Int, onBack: () -> Unit) {
+    TitleBar(null, onBack) {
+        // 右缘和搁板对齐；两种字号按基线对齐，套名太长时省略的是套名
+        Row(Modifier.weight(1f).padding(end = BarIconInset)) {
+            Text(name, Modifier.weight(1f).alignByBaseline(), fontSize = InkType.Title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("$count 册", Modifier.padding(start = 16.dp).alignByBaseline(), color = CaptionGray, fontSize = InkType.Caption, maxLines = 1)
+        }
+    }
 }
 
 /**
@@ -490,15 +498,13 @@ private fun Cell(item: ShelfItem, pinned: Boolean, showTitle: Boolean, progress:
     ) {
         // 这一格按最高的封面留位，书贴着底边（搁板）放
         Box(Modifier.size(coverWidth, coverHeight), contentAlignment = Alignment.BottomStart) {
-            val badges: @Composable BoxScope.() -> Unit = {
-                if (item is ShelfItem.Set) CountBadge(item.count, Modifier.align(Alignment.TopEnd).padding(BadgeInset))
-            }
+            val behind = if (item is ShelfItem.Set) (item.count - 1).coerceIn(0, MAX_BEHIND) else 0
             val path = item.coverPath
             if (path != null) {
-                Cover(path, badges)
+                Cover(path, behind)
             } else {
                 // 占位封面：白底黑字书名，像一张只有字的素封面。白底要自己铺：整行的搁板后缘线先画，会从透明的书身穿过来
-                Box(Modifier.size(coverWidth, coverWidth * BLANK_COVER_RATIO).bookBody().background(Color.White)) {
+                Box(Modifier.size(coverWidth, coverWidth * BLANK_COVER_RATIO).bookBody(behind).background(Color.White)) {
                     Text(
                         item.title,
                         Modifier.padding(10.dp),
@@ -508,7 +514,6 @@ private fun Cell(item: ShelfItem, pinned: Boolean, showTitle: Boolean, progress:
                         maxLines = 6,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    badges()
                 }
             }
         }
@@ -534,10 +539,12 @@ private fun Cell(item: ShelfItem, pinned: Boolean, showTitle: Boolean, progress:
  * 把一张封面画成一本有厚度的书，只用几根 1px 线：封面左缘一道书脊压痕（一暗一亮，深浅封面上都看得见）；
  * 右边在封面之外露出书口——白底、[PAGE_EDGES] 层线，最外一层深一点是封底，越往后上下各收一点（近大远小，和搁板同一个视角）。
  * 试过把页边画在书的上方：像一叠文件夹。
+ * [behind] > 0 = 一套：后面再露出这么多卷（[volumesBehind]）。
  */
 @Composable
-private fun Modifier.bookBody(): Modifier = this
+private fun Modifier.bookBody(behind: Int): Modifier = this
     .drawBehind {
+        volumesBehind(behind)
         val pitch = PageEdgePitch.roundToPx().toFloat()
         val depth = pitch * PAGE_EDGES
         val top = CoverCorner.toPx() * 0.6f   // 从封面圆角收完的地方开始
@@ -602,18 +609,23 @@ private fun DrawScope.ribbon() {
     )
 }
 
-/** 成套条目的册数：封面右上角一枚白底黑边的圆形角标，在深浅封面上都看得清；三位数会拉成胶囊。 */
-@Composable
-private fun CountBadge(count: Int, modifier: Modifier) {
-    Box(
-        modifier
-            .defaultMinSize(BadgeSize, BadgeSize)
-            .background(Color.White, CircleShape)
-            .border(OnePx, Color.Black, CircleShape)
-            .padding(horizontal = 6.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text("$count", fontSize = InkType.Small, lineHeight = 12.sp, maxLines = 1)
+/**
+ * 一套里排在第一卷后面的 [count] 卷：每卷只露右边一条书壳——实灰、1px 深边、右上小圆角，逐卷往右错、矮一截，书脚略高（近大远小，仍落在台面上）。
+ * 试过：每卷都画成白页边（只像一本更厚的书）、白书壳（线条发虚，远看分不出是一套）。
+ */
+private fun DrawScope.volumesBehind(count: Int) {
+    val pages = (PageEdgePitch.roundToPx() * PAGE_EDGES).toFloat()   // 第一卷自己的书口
+    val left = size.width / 2                                        // 左半边反正被封面挡住
+    val corner = CornerRadius(CoverCorner.toPx())
+    for (v in count downTo 1) {   // 从最远的一卷画起
+        val right = size.width + pages + VolumeShift.roundToPx() * v
+        val top = (VolumeDrop.roundToPx() * v).toFloat()
+        val bottom = size.height - 1.dp.roundToPx() * v
+        fun shell(inset: Float) = Path().apply {
+            addRoundRect(RoundRect(Rect(left, top + inset, right - inset, bottom - inset), topRight = corner))
+        }
+        drawPath(shell(0f), SecondaryInk)
+        drawPath(shell(1f), EdgeGray)
     }
 }
 
@@ -621,22 +633,19 @@ private fun CountBadge(count: Int, modifier: Modifier) {
  * 缩略图在扫描时已经缩到书架上的像素宽（[shelfCoverWidthPx]）、按墨水屏调过色，这里 1:1 贴上，高度就是图的高度；
  * 只有矮窗口（键盘弹出）才等比缩小。
  * 1px 浅灰描边压在最外一圈：浅色封面靠它和白底分开，又不像黑框那样把封面「框死」（微信读书也是浅灰细边）。
- * 加载完成前什么都不画（尺寸未知，角标也等着），不闪空框。
+ * 加载完成前什么都不画（尺寸未知），不闪空框。
  */
 @Composable
-private fun Cover(path: String, badges: @Composable BoxScope.() -> Unit) {
+private fun Cover(path: String, behind: Int) {
     val painter = rememberAsyncImagePainter(coverRequest(LocalContext.current, path))
     val loaded = painter.intrinsicSize.isSpecified
-    Box {
-        Image(
-            painter = painter,
-            contentDescription = null,
-            // 没加载好时 Image 会撑满整格，描边就成了一个空框
-            modifier = if (loaded) Modifier.bookBody() else Modifier,
-            contentScale = ContentScale.Fit,
-        )
-        if (loaded) badges()
-    }
+    Image(
+        painter = painter,
+        contentDescription = null,
+        // 没加载好时 Image 会撑满整格，描边就成了一个空框
+        modifier = if (loaded) Modifier.bookBody(behind) else Modifier,
+        contentScale = ContentScale.Fit,
+    )
 }
 
 /** 缩略图本身就是展示像素，按原尺寸解码（不缩放），缓存 key 才能和预取的请求对上。 */
