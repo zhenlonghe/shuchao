@@ -77,9 +77,7 @@ data class Settings(
     val fontsFolderUri: String? = null,
     val readerStyle: ReaderStyle = ReaderStyle(),                 // 文字模式
     val mangaStyle: ReaderStyle = ReaderStyle.MANGA_DEFAULT,      // 漫画模式，各存各的
-) {
-    fun styleFor(kind: BookKind) = if (kind == BookKind.MANGA) mangaStyle else readerStyle
-}
+)
 
 private val Context.dataStore by preferencesDataStore("settings")
 

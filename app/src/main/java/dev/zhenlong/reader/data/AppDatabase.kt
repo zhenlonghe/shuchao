@@ -104,9 +104,6 @@ interface LibraryDao {
     @Query("SELECT * FROM ReadingDay")
     fun observeReadingDays(): Flow<List<ReadingDay>>
 
-    @Query("DELETE FROM Book")
-    suspend fun clearBooks()
-
     /**
      * 扫描收尾：先写下最后一批书 [scanned] 和老书补算的指纹（只改那一列，不整行写回）；消失的书挪进 [LostBook]，整表替换 Series（Series 无用户状态，可整体重建），
      * 再给消失的书在现有的书里找同一本，找到就把阅读状态接过去。一个事务：中途被杀不会只做一半。
@@ -230,13 +227,6 @@ interface LibraryDao {
 
     @Query("DELETE FROM Highlight WHERE id = :id")
     suspend fun deleteHighlight(id: Long)
-
-    // 不随书一起删：书从书库里消失（换了目录、暂时拔了卡）再回来时 id 不变，划线还在
-    @Transaction
-    suspend fun clearAll() {
-        clearBooks()
-        clearSeries()
-    }
 }
 
 @Database(entities = [Book::class, Series::class, Highlight::class, ShelfMark::class, ReadingDay::class, LostBook::class], version = 8, exportSchema = false)

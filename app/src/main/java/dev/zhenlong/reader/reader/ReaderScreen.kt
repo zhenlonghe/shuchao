@@ -168,8 +168,6 @@ internal sealed interface Chrome {
 /** 全书的当前页 / 总页数（估算，见 [PageEstimator]）。 */
 internal data class PageInfo(val page: Int, val pages: Int) {
     override fun toString() = "$page/$pages"
-    /** 全书读到百分之几：最后一页是 100，第一页至少 1（翻开了就不写 0）。 */
-    val percent: Int get() = if (pages <= 0) 0 else (page * 100 / pages).coerceIn(1, 100)
 }
 
 private fun Pair<Int, Int>?.toPageInfo() = this?.let { PageInfo(it.first, it.second) }
