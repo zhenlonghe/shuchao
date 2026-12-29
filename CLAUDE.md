@@ -23,7 +23,7 @@
 ```sh
 ./gradlew :app:testDebugUnitTest          # JVM 单测（ZipReader / OPF 解析 / 排序）
 ./gradlew :app:assembleRelease            # release 用 debug 签名，可直接 adb install -r
-./gradlew :app:assembleBenchmark          # 只为采 baseline profile：同 release 的 R8，但不混淆（见下「baseline profile」）
+./gradlew :app:assembleBenchmark          # 只为采 baseline profile：同 release，但 R8 不混淆、不优化（见下「baseline profile」）
 adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式签名版要先卸载 debug 签名版
 ```
 
@@ -95,23 +95,30 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
   全量 AOT（`compile -m speed`）反而让 Displayed 慢 110ms（18.6MB odex 要从 eMMC 换页进来），speed-profile 才是对的：
   同一个 release 包，verify ≈ 0.84–0.97s → speed-profile ≈ 0.62–0.76s（6 次中位数 0.90 → 0.72s），odex 5.9MB（只编 profile 里的 1.25 万个方法）；
   顺带没有了整个会话里后台 JIT 的 CPU
-- 文件：`app/src/main/baseline-prof.txt`（1.33 万条，app 自己约 580 条，其余是 Compose / 协程 / Room；2026-10-25 书架改版后重采），AGP 打 release 时经 R8 的 mapping
-  改写成混淆名后压成 `assets/dexopt/baseline.prof`（zlib，只有 8KB，**不是没打进去**）；`profileinstaller` 在首启后把它写进 ART
+- 文件：`app/src/main/baseline-prof.txt`（3.5 万条，app 自己 2600 多条，其余是 Compose / 协程 / Room；2026-12-29 重采），打 release 时 R8 按源码签名
+  改写成混淆名（被内联掉的自然没有，剩 1.1 万条），再压成 `assets/dexopt/baseline.prof`（zlib，只有 9KB，**不是没打进去**）；`profileinstaller` 在首启后把它写进 ART
+- **12-29 重采**（speed-profile 编译后各 7 轮，中位数）：《老人与海》开书 626 → 499ms，点词弹小窗的 CPU 280 → 120ms，冷启动持平（≈ 0.55s），odex 6.3 → 7.9MB。
+  两处老问题一起改了，否则重采等于白采（先照旧流程采过一版，数字纹丝不动）：
+  - benchmark 包原来只关混淆、没关优化：R8 把参数类型收窄（`Composer` → `ComposerImpl`）、合并类，采到的签名 release 打包时对不上，被**静默丢掉**
+    （自家 889 个方法丢了 292 个，查词 / 脚注小窗、面板这些 Composable 全在里面）→ `benchmark-rules.pro` 加 `-dontoptimize`
+  - speed-profile **只编译标 `H` 的方法**，小窗、面板采集时只跑过一两次，标的是 `P` → 整理脚本把自家方法全标 `H`
+  - 核对有没有丢：`app/build/intermediates/r8_art_profile/release/minifyReleaseWithR8/baseline-prof.txt` 是 R8 改写后的结果
 - **怎么重采**（改动大了——新页面、换引擎——就重采；手改没意义）。没有 Android Studio，所以不用 Macrobenchmark 模块，走 ART 自己的 profile：
   1. `./gradlew :app:assembleBenchmark` → `adb install -r app/build/outputs/apk/benchmark/app-benchmark.apk`
-     （`benchmark` 构建类型 = release + `benchmark-rules.pro` 的 `-dontobfuscate`；从 release 包采到的是混淆名，AGP 映射不回去）
-  2. 真机走一遍：冷启动几次、书架翻屏 / 下拉顶栏 / 设置页、文字书开书 + 翻页 + 工具条、漫画进套 + 开卷 + 翻页（翻页用音量键，坐标见上）
+     （`benchmark` 构建类型 = release + `benchmark-rules.pro` 的 `-dontobfuscate -dontoptimize`；从 release 包采到的是混淆名，映射不回去）
+  2. 真机走一遍：冷启动几次、书架翻屏 / 长按菜单 / 搜索 / 设置 / 统计、文字书开书 + 翻页 + 工具条 + 面板 + 目录 / 划线 + 查词 / 脚注、漫画进套 + 开卷 + 翻页 + 续下一卷（翻页用音量键，坐标见上）。
+     会动进度、时长、划线：先 force-stop 后 pull `databases/library.db*` 和 `files/datastore/`，采完推回去（chown / chmod 见「阅读时长」）
   3. `adb shell am broadcast -a androidx.profileinstaller.action.SAVE_PROFILE -n dev.zhenlong.reader/androidx.profileinstaller.ProfileInstallReceiver`
      让 ART 立刻落盘（不发的话要前台跑够久才写；每次 6 秒就 force-stop 的话 profile 永远是空的）
   4. `adb shell cmd package dump-profiles --dump-classes-and-methods dev.zhenlong.reader`，
-     `adb shell cat /data/misc/profman/dev.zhenlong.reader-primary.prof.txt`，去掉以 `[` 开头的数组描述符行（profgen 不认），`sort -u` 后写回 `baseline-prof.txt`
+     `adb pull /data/misc/profman/dev.zhenlong.reader-primary.prof.txt`，再 `python3 tools/make_baseline_prof.py <那个文件>` 写回 `baseline-prof.txt`
 - **验收**：`adb install` 之后 dexopt 仍是 `verify`，要等系统夜间 bg-dexopt 才会按 profile 编；立刻看效果用
   `adb shell cmd package compile -m speed-profile -f dev.zhenlong.reader`（`dumpsys package dexopt` 看 status），再量 `Fully drawn`。
   `cmd package compile --reset` 回到 verify
 - **坑（2026-12-10）**：装完**立刻** compile 的话 profile 还是空的（profileinstaller 要等 app 启动后才写），结果仍是 `verify`、代码全在解释器里跑，
   量出来的数没有意义（《情人》开书 2.3s vs 编译后 0.37s，jsoup 慢 3 倍）。正确顺序：装 → 启动一次等几秒 →
   `am broadcast -a androidx.profileinstaller.action.INSTALL_PROFILE -n dev.zhenlong.reader/androidx.profileinstaller.ProfileInstallReceiver` → compile → 确认 status=speed-profile。
-  重采时把新采的和旧文件**合并**再 `sort -u`（R8 类合并让一些签名带着别的类名，属正常）
+  重采**不用**手动合并旧文件：benchmark 包自带旧 profile，dump 出来已经含着；类和方法不在了的会自动掉队
 
 ### 原生文字引擎（`reader/text/`，2026-09-17，用户反馈文字书开书 3–4s 之后）
 - **文字书默认不再走 Readium / WebView**。真机录屏实测《Apple in China》：白屏到出字 3.9s（第二次 3.1s）→ **0.6s（第二次 0.2–0.4s）**；
@@ -263,7 +270,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
   不在扫描时做——书架用不到 kind，而给 500 本 70MB 的书补判定要全部重扫。`MangaDetector` 是纯函数，有单测
 - 量开书时间要看**录屏的帧时间戳**（`scratchpad` 里的 opentime 做法：screenrecord + `mpdecimate,showinfo`），不要只信 Readium 的回调——回调比真正上屏早很多
 - 模式切换在版式面板最后一行（原在工具条顶栏右侧），当前模式加下划线；手动切换写 `Book.kindOverride`，按书记住
-- 两套偏好：DataStore 里漫画的键带 `manga.` 前缀（`Settings.styleFor(kind)`）。漫画默认四边零留白；漫画模式**不显示页脚**（页数在工具条顶栏看；阅读页里没有时间 / 电量），
+- 两套偏好：DataStore 里漫画的键带 `manga.` 前缀（`Settings.readerStyle` / `mangaStyle`）。漫画默认四边零留白；漫画模式**不显示页脚**（页数在工具条顶栏看；阅读页里没有时间 / 电量），
   底栏只有「目录 / 版式」，版式里没有行距
 - 左右边距档位从 0 起（0 给漫画铺满用）。旧键 `marginStep` 是从 0.25 起的，读旧值时 +1，新键叫 `hMarginStep`
 
