@@ -77,6 +77,7 @@ internal class HighlightEntry(val highlight: Highlight, val chapter: Int, val ch
 /**
  * 目录：纯文本、缩进表示层级、整屏分页。[highlights] 不为 null 时（原生文字模式）顶上多一个「划线」页签，
  * 按书中顺序列出摘录，点了跳过去。[current] 是当前读到的那一项（[currentTocIndex]）：打开时翻到它所在的那一屏，字加粗。
+ * [startPages]：每一项的起始页码（[tocStartPages]），淡写在行尾。
  * 目录页签底下是全书进度条（[progress] 不为 null 时）：拖到第几页、松手跳过去——没有目录的书（《老人与海》）靠它快速翻。
  */
 @Composable
@@ -85,6 +86,7 @@ internal fun TocScreen(
     onBack: () -> Unit,
     onPick: (TocEntry) -> Unit,
     current: Int = -1,
+    startPages: List<Int?> = emptyList(),
     highlights: List<HighlightEntry>? = null,
     onPickHighlight: (HighlightEntry) -> Unit = {},
     progress: PageInfo? = null,
@@ -103,13 +105,13 @@ internal fun TocScreen(
             HighlightList(highlights, onPickHighlight)
             return@Column
         }
-        Box(Modifier.weight(1f)) { TocList(entries, current, onPick) }
+        Box(Modifier.weight(1f)) { TocList(entries, current, startPages, onPick) }
         if (progress != null && progress.pages > 1) PageSeekBar(progress, onSeek)
     }
 }
 
 @Composable
-private fun TocList(entries: List<TocEntry>, current: Int, onPick: (TocEntry) -> Unit) {
+private fun TocList(entries: List<TocEntry>, current: Int, startPages: List<Int?>, onPick: (TocEntry) -> Unit) {
     if (entries.isEmpty()) {
         Empty("这本书没有目录")
         return
@@ -121,13 +123,25 @@ private fun TocList(entries: List<TocEntry>, current: Int, onPick: (TocEntry) ->
                 .padding(start = ScreenMargin + Indent * entry.depth, end = ScreenMargin),
             contentAlignment = Alignment.CenterStart,
         ) {
-            Text(
-                entry.title,
-                fontSize = 17.sp,
-                fontWeight = if (i == current) FontWeight.Bold else null,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row {
+                Text(
+                    entry.title,
+                    Modifier.weight(1f).alignByBaseline(),
+                    fontSize = 17.sp,
+                    fontWeight = if (i == current) FontWeight.Bold else null,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                startPages.getOrNull(i)?.let { page ->
+                    Text(
+                        "$page",
+                        Modifier.alignByBaseline().padding(start = 16.dp).semantics { contentDescription = "第 $page 页" },
+                        fontSize = InkType.Caption,
+                        color = SecondaryInk,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }
@@ -271,6 +285,19 @@ internal fun currentTocIndex(entries: List<TocEntry>, here: Long, position: (Toc
         if (at <= here && at > bestAt) { best = i; bestAt = at }
     }
     return best
+}
+
+/**
+ * 每个目录项的起始页码。[pageOf]（章节，锚点；锚点 null = 章首）不知道锚点在哪一页时给 null：
+ * 一章的第一项就按章首算，后面的各节宁可空着——都写成章首那一页是错的。
+ */
+internal fun tocStartPages(entries: List<TocEntry>, chapterOf: (TocEntry) -> Int?, pageOf: (chapter: Int, anchor: String?) -> Int?): List<Int?> {
+    val seen = HashSet<Int>()
+    return entries.map { entry ->
+        val chapter = chapterOf(entry) ?: return@map null
+        val first = seen.add(chapter)
+        entry.fragment?.let { pageOf(chapter, it) } ?: if (first) pageOf(chapter, null) else null
+    }
 }
 
 /** 阅读顺序里的一个位置：先比章节序号，再比章内字符偏移。 */

@@ -411,14 +411,17 @@ private fun ReaderContent(ready: ReaderState.Ready, vm: ReaderViewModel, cjkBook
         )
         Chrome.Toc -> {
             val entries = remember(ready) { flattenToc(ready.publication.tableOfContents) }
+            val chapterOf = { path: String? -> ready.publication.readingOrder.indexOfFirst { it.url().path == path }.takeIf { it >= 0 } }
             val current = remember(entries) {
-                val chapterOf = { path: String? -> ready.publication.readingOrder.indexOfFirst { it.url().path == path }.takeIf { it >= 0 } }
                 val here = chapterOf(vm.lastLocator?.href?.path) ?: return@remember -1
                 currentTocIndex(entries, tocPosition(here)) { entry -> chapterOf(entry.document)?.let { tocPosition(it) } }
             }
             TocScreen(
                 entries = entries,
                 current = current,
+                startPages = remember(entries) {
+                    tocStartPages(entries, { chapterOf(it.document) }) { c, anchor -> if (anchor == null) ready.pages.locate(c, 1)?.first else null }
+                },
                 onBack = { chrome = Chrome.Bars() },
                 onPick = { entry ->
                     chrome = Chrome.Hidden

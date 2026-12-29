@@ -116,4 +116,10 @@ class TypographyTest {
         assertEquals("en-US", Typography.latinLanguage(null).toLanguageTag())
         assertEquals("en-US", Typography.latinLanguage("und").toLanguageTag())
     }
+
+    @Test
+    fun ornamentIsAFewSymbolsWithoutLetters() {
+        for (yes in listOf("—", "* * *", "＊＊＊", "◆", "· · ·")) assertTrue(yes, Typography.isOrnament(yes))
+        for (no in listOf("", " ", "\uFFFC", "\u200B", "[1]", "——完", "* * * * * * * * * *")) assertFalse(no, Typography.isOrnament(no))
+    }
 }

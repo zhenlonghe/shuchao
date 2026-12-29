@@ -197,6 +197,18 @@ class TextEngine(
     /** 章名（目录标题；没有自己条目的文档沿用前一个）：划线列表用。 */
     fun titleOf(chapter: Int): String? = footerTitles.getOrNull(chapter)
 
+    /**
+     * 目录页写的起始页码（全书，从 1 起）：[anchor] = null 是章首。章内的锚点只有排好了版的章才知道在第几页，不知道 = null。
+     * 和页脚同一套估算（[PageEstimator]）。
+     */
+    fun startPage(chapter: Int, anchor: String?): Int? {
+        val page = if (anchor == null) 0 else {
+            val layout = layouts[chapter]?.takeIf { it.complete } ?: return null
+            layout.pageOf(layout.content.anchors[anchor] ?: return null)
+        }
+        return estimator.locate(chapter, page + 1)?.first
+    }
+
     private fun load() {
         if (loader?.isActive == true) return
         loader = scope.launch {

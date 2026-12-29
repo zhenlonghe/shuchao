@@ -230,6 +230,11 @@ internal fun MangaReader(ready: HostState.Ready, vm: ReaderHostViewModel, onBack
             TocScreen(
                 entries = entries,
                 current = current,
+                startPages = remember(entries) {
+                    // 有的漫画一页一条目录（「第 001 頁」）：条目自己就是页码，再写一个还差着封面那一页
+                    if (entries.size * 2 > ready.manga.pageCount) emptyList()
+                    else tocStartPages(entries, { it.document?.let { d -> ready.manga.indexOf(d) } }) { p, anchor -> if (anchor == null) p + 1 else null }
+                },
                 onBack = { chrome = Chrome.Bars() },
                 onPick = { entry ->
                     entry.document?.let { ready.manga.indexOf(it) }?.let(::jump)

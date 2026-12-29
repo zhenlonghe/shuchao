@@ -163,6 +163,14 @@ object Typography {
         }
     }
 
+    /** 一行小节花饰：「—」「* * *」「◆」——几个符号，没有字、数字、图。 */
+    fun isOrnament(line: CharSequence): Boolean {
+        val marks = line.filterNot { it.isWhitespace() || it == '\u00A0' }
+        return marks.length in 1..ORNAMENT_MAX_CHARS && marks.none { it.isLetterOrDigit() || it == '\uFFFC' || it == '\u200B' }
+    }
+
+    private const val ORNAMENT_MAX_CHARS = 9
+
     private fun indexOf(text: CharSequence, c: Char, from: Int): Int {
         for (i in from until text.length) if (text[i] == c) return i
         return -1

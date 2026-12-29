@@ -456,6 +456,7 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
             TocScreen(
                 entries = entries,
                 current = current,
+                startPages = remember(entries) { tocStartPages(entries, { it.document?.let(ready.text::chapterOf) }, ready.text::startPage) },
                 onBack = { chrome = Chrome.Bars() },
                 onPick = { entry ->
                     entry.document?.let(ready.text::chapterOf)?.let { chapter ->

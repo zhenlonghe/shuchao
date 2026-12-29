@@ -27,6 +27,12 @@ class HeadingSpan
 /** 标记：这个换行是块（段落、标题…）的结尾，不是 `<br>`。排版时在这里加段距。 */
 class ParagraphBreak
 
+/**
+ * 标记：这个段末换行底下除了段距，再多留 [lines] 行空白（`<hr>` 的停顿、引用块与正文之间）。
+ * 只垫行高、不加字符：划线和进度按字符偏移记，多一个空行都会让它们错位。
+ */
+class BreathingSpace(val lines: Float)
+
 /** 标记：可点的链接。href 是原文里的相对地址。 */
 class LinkSpan(val href: String)
 
@@ -128,6 +134,11 @@ class ChapterParser(private val em: Int, private val cjkFace: Typeface? = null, 
     private val spans = SpanList()
     private val anchors = HashMap<String, Int>()
     private var listDepth = 0
+    private var quoteDepth = 0
+    /** `<hr>` 所在的换行；引用块前面、后面的换行（见 [breathe]）。 */
+    private val breaks = ArrayList<Int>()
+    private val quoteStarts = HashSet<Int>()
+    private val quoteEnds = HashSet<Int>()
     private var spaceFromNewline = false
     /** 还没有正文段落（章首），或者上一个有字的块是标题：西文段落不缩进。 */
     private var afterHeading = true
@@ -142,6 +153,7 @@ class ChapterParser(private val em: Int, private val cjkFace: Typeface? = null, 
         trimEnd()
         Typography.cjkRuns(out) { start, end -> spans.add(CjkRun(cjkFace), start, end) }
         autospace()
+        breathe()
         val text = spans.applyTo(out)
         if (title != null) promoteTitle(text, title)
         return ChapterText(text, anchors)
@@ -169,6 +181,8 @@ class ChapterParser(private val em: Int, private val cjkFace: Typeface? = null, 
         span(RelativeSizeSpan(HEADING_SIZES[1]))
         span(AlignmentSpan.Standard(Layout.Alignment.ALIGN_CENTER))
         if (end < out.length) {
+            // 标题下面已经空了一行，紧跟着的 <hr> / 引用块不再加
+            out.getSpans(end, end + 1, BreathingSpace::class.java).forEach(out::removeSpan)
             val gap = "\n$BLANK"
             out.insert(end, gap)
             // anchors 是整数偏移、不随插入移动：标题之后的锚点（脚注、书内目录）要一起往后挪，否则跳转会早两个字、可能落到上一页
@@ -212,6 +226,34 @@ class ChapterParser(private val em: Int, private val cjkFace: Typeface? = null, 
         flush()
     }
 
+    /**
+     * 块与块之间多留的空白（[BreathingSpace]），等全文走完再定，因为要看前后是什么：
+     * - `<hr>`：空一行。后面紧跟一行花饰（「—」「* * *」）的，花饰居中、上下各半行
+     * - 引用块和正文之间：半行。引用块挨着引用块不加——calibre 有的书把目录每一行都包成一个 `<blockquote>`
+     * - 挨着标题的不加：标题上下本来就空着一行
+     */
+    private fun breathe() {
+        val lines = java.util.TreeMap<Int, Float>()
+        for (at in quoteStarts) if (at !in quoteEnds) lines[at] = QUOTE_SPACE
+        for (at in quoteEnds) if (at !in quoteStarts) lines[at] = QUOTE_SPACE
+        for (at in breaks) {
+            val next = at + 1
+            val end = out.indexOf("\n", next).let { if (it < 0) out.length else it }
+            if (next < end && Typography.isOrnament(out.substring(next, end))) {
+                spans.add(AlignmentSpan.Standard(Layout.Alignment.ALIGN_CENTER), next, end)
+                lines[at] = BREAK_SPACE / 2
+                lines[end] = BREAK_SPACE / 2
+            } else {
+                lines[at] = BREAK_SPACE
+            }
+        }
+        for ((at, n) in lines) {
+            if (at !in 1 until out.length - 1) continue
+            if (out[at - 1] == BLANK[0] || out[at + 1] == BLANK[0]) continue
+            spans.add(BreathingSpace(n), at, at + 1)
+        }
+    }
+
     private fun compact(s: String) = s.filterNot { it.isWhitespace() || it == '\u3000' || it == '\u200B' }
 
     private fun walk(parent: Node) {
@@ -229,7 +271,12 @@ class ChapterParser(private val em: Int, private val cjkFace: Typeface? = null, 
         when (tag) {
             "script", "style", "head", "title", "rt", "rp" -> return
             "br" -> { out.append('\n'); return }
-            "hr" -> { block(); return }
+            "hr" -> {
+                block()
+                if (out.isNotEmpty()) breaks += out.length - 1
+                afterHeading = true   // 停顿之后重新起头：西文首段齐头（Bringhurst 2.3.2）
+                return
+            }
             "img" -> { picture(e.attr("src")); return }
             "image" -> { picture(e.attr("xlink:href").ifEmpty { e.attr("href") }); return }
         }
@@ -242,8 +289,10 @@ class ChapterParser(private val em: Int, private val cjkFace: Typeface? = null, 
         when (tag) {
             "li" -> out.append(if (e.parent()?.normalName() == "ol") "${e.elementSiblingIndex() + 1}. " else "• ")
             "ul", "ol" -> listDepth++
+            "blockquote" -> quoteDepth++
         }
         walk(e)
+        if (tag == "blockquote") quoteDepth--
         if (tag == "ul" || tag == "ol") listDepth--
         val end = out.length
         if (end > start) style(tag, e, start, end)
@@ -252,6 +301,10 @@ class ChapterParser(private val em: Int, private val cjkFace: Typeface? = null, 
             if (isHeading) afterHeading = true else if (tag in TEXT_BLOCKS) afterHeading = false
         }
         if (isBlock) block()
+        if (tag == "blockquote" && end > start) {
+            quoteStarts += start - 1
+            quoteEnds += out.length - 1
+        }
         if (tag == "td" || tag == "th") out.append("  ")
     }
 
@@ -275,7 +328,8 @@ class ChapterParser(private val em: Int, private val cjkFace: Typeface? = null, 
                 span(RelativeSizeSpan(HEADING_SIZES[tag[1] - '1']))
                 if (tag <= "h2") span(AlignmentSpan.Standard(Layout.Alignment.ALIGN_CENTER))
             }
-            "p" -> if (listDepth == 0) {
+            // 引用块里不再缩首行：整块已经缩进两字，再缩就叠成四字，诗句、署名这些短行还会参差；段与段靠段距分
+            "p" -> if (listDepth == 0 && quoteDepth == 0) {
                 when {
                     Typography.isCjkText(out, start, end) -> span(LeadingMarginSpan.Standard(em * 2, 0))   // 中文：首行缩进两字
                     !afterHeading -> span(LeadingMarginSpan.Standard(em, 0))                               // 西文：一个 em
@@ -361,6 +415,9 @@ class ChapterParser(private val em: Int, private val cjkFace: Typeface? = null, 
         /** 上下标最多几个字（不算空白），再长按夹注排。 */
         const val SCRIPT_MAX_CHARS = 6
         const val NOTE_SIZE = 0.8f
+        /** [BreathingSpace]，单位是行。 */
+        const val BREAK_SPACE = 1f
+        const val QUOTE_SPACE = 0.5f
         /** 有字的这些块之后，下一个西文段落照常缩进（容器 div / section 不算：标题和正文常各包一层）。 */
         val TEXT_BLOCKS = setOf("p", "blockquote", "li", "pre", "td", "dd", "dt")
     }

@@ -82,14 +82,21 @@ private fun hasParagraphGap(text: Spanned, start: Int, end: Int): Boolean =
         text.getSpans(end - 1, end, ParagraphBreak::class.java).isNotEmpty() &&
         text.getSpans(start, end, PictureSpan::class.java).none { it.isBlock }
 
+/** [start, end) 这一行底下垫多少空白：段距 [gap] + [BreathingSpace] 的几行（一行 = [line]）；不是段末 = 0。 */
+private fun spaceBelow(text: Spanned, start: Int, end: Int, gap: Int, line: Int): Int {
+    if (!hasParagraphGap(text, start, end)) return 0
+    val extra = text.getSpans(end - 1, end, BreathingSpace::class.java).maxOfOrNull { it.lines } ?: 0f
+    return gap + (extra * line).roundToInt()
+}
+
 /**
  * 每一行的高度。整章挂一个就够：StaticLayout 每排一行都会问它。
  * - 文字行一律按正文字体的度量定高（标题按它的放大倍数）：中文串换了中文字体画（[CjkRun]），
  *   StaticLayout 会按那一段的字体度量算行高——Noto CJK 的上下沿比 Roboto 高出近三成，中文行就比西文行、空行高，
  *   也比行距滑块说的松。统一回正文字体，行距就只由滑块定。有大图的行不动（图自己定高）。
- * - 段末那一行加 [gap] px 行底（[hasParagraphGap]）。
+ * - 段末那一行底下垫空白（[spaceBelow]）。
  */
-private class LineMetrics(private val gap: Int, base: TextPaint) : LineHeightSpan {
+private class LineMetrics(private val gap: Int, private val line: Int, base: TextPaint) : LineHeightSpan {
     private val base = TextPaint(base)
     private val byScale = java.util.concurrent.ConcurrentHashMap<Float, Paint.FontMetricsInt>()
 
@@ -103,10 +110,9 @@ private class LineMetrics(private val gap: Int, base: TextPaint) : LineHeightSpa
             fm.descent = m.descent
             fm.bottom = m.bottom
         }
-        if (gap > 0 && hasParagraphGap(spanned, start, end)) {
-            fm.descent += gap
-            fm.bottom += gap
-        }
+        val space = spaceBelow(spanned, start, end, gap, line)
+        fm.descent += space
+        fm.bottom += space
     }
 }
 
@@ -163,6 +169,9 @@ class ChapterLayout(
      */
     private val paragraphGap = ((lineHeight - 1f) * paint.textSize * 0.5f / spacing).roundToInt()
 
+    /** 一行的高度，同样是乘 [spacing] 之前的（= 字体的自然行高）。 */
+    private val naturalLine = (paint.fontMetrics.descent - paint.fontMetrics.ascent).roundToInt()
+
     /** 排版用的词距（负的，见 [WORD_SHRINK_EM]）；画的时候在它上面加每行的 [Justify.space]。 */
     private val baseWordSpacing = -WORD_SHRINK_EM * paint.textSize
 
@@ -172,7 +181,7 @@ class ChapterLayout(
         val text = content.text
         // 同一份 ChapterText 先排前半截、再排整章（见 [upTo]）：只挂一次，挂两个段距会垫两遍
         if (text is Spannable && text.getSpans(0, text.length, LineMetrics::class.java).isEmpty()) {
-            text.setSpan(LineMetrics(paragraphGap, paint), 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+            text.setSpan(LineMetrics(paragraphGap, naturalLine, paint), 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
         }
     }
 
@@ -199,10 +208,9 @@ class ChapterLayout(
         }
         .build()
 
-    /** 第 [line] 行底下段距占的高度（StaticLayout 把垫进去的乘过 [spacing]）；分页、居中时不算内容。 */
+    /** 第 [line] 行底下段距、停顿占的高度（StaticLayout 把垫进去的乘过 [spacing]）；分页、居中时不算内容。 */
     private fun gapBelow(line: Int): Int =
-        if (paragraphGap > 0 && hasParagraphGap(content.text, layout.getLineStart(line), layout.getLineEnd(line))) (paragraphGap * spacing).roundToInt()
-        else 0
+        (spaceBelow(content.text, layout.getLineStart(line), layout.getLineEnd(line), paragraphGap, naturalLine) * spacing).roundToInt()
 
     /** 第 [line] 行内容的下沿：行底减去段距。 */
     private fun contentBottom(line: Int) = layout.getLineBottom(line) - gapBelow(line)
