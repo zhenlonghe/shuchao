@@ -64,6 +64,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -154,7 +157,9 @@ fun ShelfScreen(
     // 顶层书架（含刚点开搜索、还没输字时）按最近阅读 / 新加入排；套内按卷序，搜索结果按书名
     val topLevel = ui.seriesName == null && ui.query.isNullOrBlank()
     val items = if (topLevel) remember(ui.items, reads, ui.pinned) { arrangeByRecent(ui.items, reads, ui.pinned) } else ui.items
-    var menuFor by remember { mutableStateOf<ShelfItem?>(null) }
+    // 菜单贴着长按的那本书：书架内容一变（扫描完重排、翻屏）位置就不对了，跟着收起
+    var menuFor by remember(items, ui.page) { mutableStateOf<ShelfMenuTarget?>(null) }
+    val screen = remember { CoordinatesHolder() }
     val scan = ui.scan
     val message: Pair<String, (() -> Unit)?>? = when {
         // 已经有书时扫描（下拉刷新）不换掉书架，只在搜索框里写一句：整屏换成提示再换回来，墨水屏要多刷两次
@@ -191,7 +196,11 @@ fun ShelfScreen(
             onSettings = onOpenSettings,
         )
     }
-    Box(Modifier.fillMaxSize().background(Color.White).stableSystemBarsPadding().imePadding()) {
+    Box(
+        Modifier.fillMaxSize().background(Color.White).stableSystemBarsPadding().imePadding()
+            .onPlaced { screen.value = it }
+            .onSizeChanged { menuFor = null },   // 键盘起落：网格重排，菜单同样收起
+    ) {
         Column(Modifier.fillMaxSize()) {
             when {
                 ui.query != null -> SearchBar(initial = ui.query, onQuery = vm::setQuery, onClose = vm::closeSearch)
@@ -231,13 +240,19 @@ fun ShelfScreen(
                                 is ShelfItem.Set -> { barShown = false; vm.openSeries(item.series.id) }
                             }
                         },
-                        onLongClick = { menuFor = it },
+                        onLongClick = { item, cover, cell ->
+                            screen.value?.takeIf { it.isAttached }?.let { root ->
+                                val foot = root.localBoundingBoxOf(cell, clipBounds = false).bottom
+                                menuFor = ShelfMenuTarget(item, root.localBoundingBoxOf(cover, clipBounds = false).copy(bottom = foot))
+                            }
+                        },
                     )
                     if (home && barShown) searchPill()
                 }
             }
         }
-        menuFor?.let { item ->
+        menuFor?.let { target ->
+            val item = target.item
             // 顶层：置顶 / 移出；套内：移出这一卷；搜索：结果里也有不在书架上的书，按它现在的状态给「加入」或「移出」
             val actions = buildList {
                 if (home) {
@@ -247,7 +262,7 @@ fun ShelfScreen(
                 val hidden = ui.isHidden(item)
                 add(ShelfAction(if (hidden) "加入书架" else "移出书架") { vm.setOnShelf(item, hidden) })
             }
-            ShelfItemMenu(item, actions, onDelete = { onResult -> vm.delete(item, onResult) }, onDismiss = { menuFor = null })
+            ShelfItemMenu(target, actions, onDelete = { onResult -> vm.delete(item, onResult) }, onDismiss = { menuFor = null })
         }
     }
 }
@@ -405,7 +420,7 @@ private fun PagedGrid(
     page: Int,
     onPage: (Int) -> Unit,
     onClick: (ShelfItem) -> Unit,
-    onLongClick: (ShelfItem) -> Unit,
+    onLongClick: (ShelfItem, cover: LayoutCoordinates, cell: LayoutCoordinates) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val titleHeight = with(LocalDensity.current) { TitleLine.toDp() }
@@ -458,7 +473,7 @@ private fun PagedGrid(
                     Row(Modifier.fillMaxWidth().height(coverHeight + captionHeight).board(coverHeight), horizontalArrangement = Arrangement.SpaceAround) {
                         for (c in 0 until COLUMNS) {
                             val item = items.getOrNull(start + r * COLUMNS + c)
-                            if (item != null) Cell(item, isPinned(item), showTitles, progressOf(item), coverWidth, coverHeight, onLongClick = { onLongClick(item) }) { onClick(item) }
+                            if (item != null) Cell(item, isPinned(item), showTitles, progressOf(item), coverWidth, coverHeight, onLongClick = { cover, cell -> onLongClick(item, cover, cell) }) { onClick(item) }
                             else Spacer(Modifier.width(coverWidth))
                         }
                     }
@@ -474,12 +489,22 @@ private fun PagedGrid(
     }
 }
 
+/** 记一份布局坐标；不是 state，写它不引起重组。 */
+private class CoordinatesHolder(var value: LayoutCoordinates? = null)
+
 /**
  * 按下不做视觉反馈：试过 Kindle 式的「按下封面反相」，录屏看到阅读器的白页在点击后 60ms 就盖上来了，
  * 反相根本来不及显示，只多一帧。白页本身就是「点中了」的反馈。
  */
 @Composable
-private fun Cell(item: ShelfItem, pinned: Boolean, showTitle: Boolean, progress: Float?, coverWidth: Dp, coverHeight: Dp, onLongClick: () -> Unit, onClick: () -> Unit) {
+private fun Cell(item: ShelfItem, pinned: Boolean, showTitle: Boolean, progress: Float?, coverWidth: Dp, coverHeight: Dp, onLongClick: (cover: LayoutCoordinates, cell: LayoutCoordinates) -> Unit, onClick: () -> Unit) {
+    // 只记下布局坐标，长按时才换算：菜单的尖角要指着封面本身（封面高矮不一）
+    val coverAt = remember { CoordinatesHolder() }
+    val cellAt = remember { CoordinatesHolder() }
+    val openMenu = {
+        val cell = cellAt.value?.takeIf { it.isAttached }
+        if (cell != null) onLongClick(coverAt.value?.takeIf { it.isAttached } ?: cell, cell)
+    }
     // 给读屏合成一句：书名、册数和进度（子元素的文字不再单独读）
     val description = buildString {
         if (pinned) append("置顶，")
@@ -489,11 +514,11 @@ private fun Cell(item: ShelfItem, pinned: Boolean, showTitle: Boolean, progress:
     }
     Column(
         // 长按 = 置顶 / 移出书架 / 删除（ShelfItemMenu）
-        Modifier.width(coverWidth).combinedClickable(onLongClick = onLongClick, onClick = onClick)
+        Modifier.width(coverWidth).onPlaced { cellAt.value = it }.combinedClickable(onLongClick = openMenu, onClick = onClick)
             .clearAndSetSemantics {
                 contentDescription = description
                 role = Role.Button
-                onLongClick("更多操作") { onLongClick(); true }
+                onLongClick("更多操作") { openMenu(); true }
             },
     ) {
         // 这一格按最高的封面留位，书贴着底边（搁板）放
@@ -501,10 +526,10 @@ private fun Cell(item: ShelfItem, pinned: Boolean, showTitle: Boolean, progress:
             val behind = if (item is ShelfItem.Set) (item.count - 1).coerceIn(0, MAX_BEHIND) else 0
             val path = item.coverPath
             if (path != null) {
-                Cover(path, behind)
+                Cover(path, behind, Modifier.onPlaced { coverAt.value = it })
             } else {
                 // 占位封面：白底黑字书名，像一张只有字的素封面。白底要自己铺：整行的搁板后缘线先画，会从透明的书身穿过来
-                Box(Modifier.size(coverWidth, coverWidth * BLANK_COVER_RATIO).bookBody(behind).background(Color.White)) {
+                Box(Modifier.size(coverWidth, coverWidth * BLANK_COVER_RATIO).onPlaced { coverAt.value = it }.bookBody(behind).background(Color.White)) {
                     Text(
                         item.title,
                         Modifier.padding(10.dp),
@@ -636,14 +661,14 @@ private fun DrawScope.volumesBehind(count: Int) {
  * 加载完成前什么都不画（尺寸未知），不闪空框。
  */
 @Composable
-private fun Cover(path: String, behind: Int) {
+private fun Cover(path: String, behind: Int, modifier: Modifier) {
     val painter = rememberAsyncImagePainter(coverRequest(LocalContext.current, path))
     val loaded = painter.intrinsicSize.isSpecified
     Image(
         painter = painter,
         contentDescription = null,
         // 没加载好时 Image 会撑满整格，描边就成了一个空框
-        modifier = if (loaded) Modifier.bookBody(behind) else Modifier,
+        modifier = if (loaded) modifier.bookBody(behind) else modifier,
         contentScale = ContentScale.Fit,
     )
 }

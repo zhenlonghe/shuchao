@@ -16,14 +16,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
@@ -51,10 +44,15 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.zhenlong.reader.dict.DictEntry
+import dev.zhenlong.reader.ui.BubbleEdge
+import dev.zhenlong.reader.ui.BubbleShape
 import dev.zhenlong.reader.ui.InkType
 import dev.zhenlong.reader.ui.OnePx
 import dev.zhenlong.reader.ui.PageScrollbar
 import dev.zhenlong.reader.ui.SecondaryInk
+import dev.zhenlong.reader.ui.TailGap
+import dev.zhenlong.reader.ui.TailHeight
+import dev.zhenlong.reader.ui.bubbleX
 import dev.zhenlong.reader.ui.verticalPageSwipe
 import kotlin.math.roundToInt
 
@@ -66,13 +64,8 @@ internal class NoteResult(val selection: Selection, val text: String)
 
 private val PopupMaxWidth = 340.dp
 private val PopupMaxHeight = 300.dp
-private val PopupEdge = 12.dp        // 离屏幕边至少留这么多
 private val PopupPaddingH = 18.dp    // 右边这一条同时放滚动提示条
 private val PopupPaddingV = 14.dp
-private val PopupCorner = 8.dp
-private val TailWidth = 16.dp
-private val TailHeight = 8.dp
-private val TailGap = 4.dp           // 尖角离字（和波浪线）的距离
 
 /**
  * 查词小窗（用户 2026-12-23，取代半屏面板）：贴着查的词，一个尖角指着它；白底 1px 黑框，不画阴影（同颜色条）。
@@ -95,7 +88,7 @@ private fun WordPopup(selection: Selection, text: AnnotatedString, margins: Padd
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val screenWidth = constraints.maxWidth
         val screenHeight = constraints.maxHeight
-        val width = with(density) { PopupMaxWidth.roundToPx().coerceAtMost(screenWidth - 2 * PopupEdge.roundToPx()) }
+        val width = with(density) { PopupMaxWidth.roundToPx().coerceAtMost(screenWidth - 2 * BubbleEdge.roundToPx()) }
         val layout = remember(text, width) {
             val inner = with(density) { width - 2 * PopupPaddingH.roundToPx() }
             measurer.measure(text, DefinitionStyle, constraints = Constraints(maxWidth = inner.coerceAtLeast(1)))
@@ -148,7 +141,7 @@ private fun Density.place(s: Selection, margins: PaddingValues, layout: TextLayo
     val end = s.layout.caretAt(s.page, s.end, end = true) ?: start
     val wordTop = originY + (start ?: end)?.top.let { it ?: 0f }
     val wordBottom = originY + (end?.bottom ?: 0f)
-    val edge = PopupEdge.toPx()
+    val edge = BubbleEdge.toPx()
     val gap = TailGap.toPx() + TailHeight.toPx()
     val padding = 2 * PopupPaddingV.toPx()
 
@@ -170,9 +163,7 @@ private fun Density.place(s: Selection, margins: PaddingValues, layout: TextLayo
         below -> end.x / 2
         else -> (start.x + screenWidth - 2 * originX) / 2
     }
-    val x = (center - width / 2).coerceIn(edge, (screenWidth - edge - width).coerceAtLeast(edge)).roundToInt()
-    val reach = PopupCorner.toPx() + TailWidth.toPx() / 2
-    val tail = (center - x).coerceIn(reach, width - reach)
+    val x = bubbleX(center, width.toFloat(), screenWidth)
     val height = (body + TailHeight.toPx()).roundToInt()
     return PopupPlace(
         x = x,
@@ -181,26 +172,8 @@ private fun Density.place(s: Selection, margins: PaddingValues, layout: TextLayo
         bodyTop = if (below) TailHeight.toPx() else 0f,
         textHeight = textHeight,
         starts = starts,
-        shape = BubbleShape(tail, up = below),
+        shape = BubbleShape(center, screenWidth, up = below),
     )
-}
-
-/** 圆角框 + 一个尖角：[tail] = 尖角中心的 x，[up] = 朝上（框在词的下方）。 */
-private class BubbleShape(private val tail: Float, private val up: Boolean) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline = with(density) {
-        val h = TailHeight.toPx()
-        val half = TailWidth.toPx() / 2
-        val body = if (up) Rect(0f, h, size.width, size.height) else Rect(0f, 0f, size.width, size.height - h)
-        val box = Path().apply { addRoundRect(RoundRect(body, CornerRadius(PopupCorner.toPx()))) }
-        val root = if (up) body.top + 1 else body.bottom - 1   // 伸进框里一点，合并后没有接缝
-        val tip = Path().apply {
-            moveTo(tail - half, root)
-            lineTo(tail, if (up) 0f else size.height)
-            lineTo(tail + half, root)
-            close()
-        }
-        Outline.Generic(Path.combine(PathOperation.Union, box, tip))
-    }
 }
 
 private val DefinitionStyle = TextStyle(color = Color.Black, fontSize = InkType.Control)

@@ -7,10 +7,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,6 +26,7 @@ import dev.zhenlong.reader.data.Highlight
 import dev.zhenlong.reader.reader.text.Caret
 import dev.zhenlong.reader.reader.text.ChapterLayout
 import dev.zhenlong.reader.ui.BarIcon
+import dev.zhenlong.reader.ui.BubbleCorner
 import dev.zhenlong.reader.ui.OnePx
 
 /**
@@ -95,21 +98,23 @@ internal class WordFinder {
 
 private val BarHeight = 52.dp
 internal val HighlightBarHeight = BarHeight
+private val BarShape = RoundedCornerShape(BubbleCorner)
+private val BarGroupGap = 12.dp   // 三组（查词 / 颜色 / 删除）之间靠留白分开，不画竖线
 
 /**
- * 松手后弹出的颜色条，从左到右：查词 | 四个色点 | 删除（用户 2026-12-23：查词用得最多，放最前）。
+ * 松手后弹出的颜色条，从左到右：查词 · 四个色点 · 删除（用户 2026-12-23：查词用得最多，放最前）。
  * 查词只在选中的是词（几个汉字 / 英文单词）时有；删除只在长按已有的划线 / 查过的词时有，这时当前颜色的点加粗圈。
- * 白底 1px 黑框，不画阴影（墨水屏上阴影是一片脏灰）。
+ * 外框和查词小窗一样（见 ui/Bubble.kt）：点了查词就在原处换成它。
  */
 @Composable
 internal fun HighlightBar(current: Int?, modifier: Modifier, onColor: (Int) -> Unit, onLookup: (() -> Unit)?, onDelete: (() -> Unit)?) {
     Row(
-        modifier.height(BarHeight).background(Color.White).border(OnePx, Color.Black).padding(horizontal = 6.dp),
+        modifier.height(BarHeight).background(Color.White, BarShape).border(OnePx, Color.Black, BarShape).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (onLookup != null) {
             BarIcon(R.drawable.ic_dict, "查词", onLookup)
-            BarDivider()
+            Spacer(Modifier.width(BarGroupGap))
         }
         HighlightColors.forEachIndexed { i, argb ->
             Box(Modifier.size(48.dp).clickable { onColor(i) }, contentAlignment = Alignment.Center) {
@@ -122,16 +127,10 @@ internal fun HighlightBar(current: Int?, modifier: Modifier, onColor: (Int) -> U
             }
         }
         if (onDelete != null) {
-            BarDivider()
+            Spacer(Modifier.width(BarGroupGap))
             BarIcon(R.drawable.ic_delete, "删除", onDelete)
         }
     }
-}
-
-/** 颜色条上三组（查词 / 颜色 / 删除）之间的竖线。 */
-@Composable
-private fun BarDivider() {
-    Box(Modifier.padding(horizontal = 4.dp).width(OnePx).height(24.dp).background(Color.Black))
 }
 
 /** 选区两端的把手：一道竖线，起点的圆点在上、终点的在下（一眼分得出哪头是哪头，也好按）。 */
