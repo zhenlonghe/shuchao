@@ -355,7 +355,7 @@ private fun ReaderContent(ready: ReaderState.Ready, vm: ReaderViewModel, cjkBook
     LaunchedEffect(navigator, style, fonts) {
         val nav = navigator ?: return@LaunchedEffect
         nav.submitPreferences(style.toPreferences(fonts, cjkBook))
-        if (style.copy(showFooter = appliedStyle.showFooter) == appliedStyle) return@LaunchedEffect   // 开关页脚不算重排
+        if (style.copy(showHeaderFooter = appliedStyle.showHeaderFooter) == appliedStyle) return@LaunchedEffect   // 开关页眉页脚不算重排
         appliedStyle = style
         ready.pages.reset()   // 重排后各章页数全变了
         delay(REFLOW_SETTLE_MS)
@@ -376,7 +376,7 @@ private fun ReaderContent(ready: ReaderState.Ready, vm: ReaderViewModel, cjkBook
                 }
             },
         )
-        PageFooter(pageInfo, style.showFooter)
+        PageFooter(pageInfo, style.showHeaderFooter)
     }
     // Readium 会先亮出章首、再滚到上次的位置：首页就位前盖一层白，墨水屏上只刷一次。
     // WebView 的画面比回调晚一两帧才上屏，所以回调到了再等一小会儿才揭开，否则页脚会比正文先出现
@@ -452,7 +452,7 @@ private fun ReaderStyle.toPreferences(fonts: List<UserFont>, cjkBook: Boolean) =
 )
 
 /**
- * 页脚：左时间，右全书「当前页/总页数」（用户 2026-12-06：去掉小图标、电量和百分比）。
+ * 页脚：左时间，右全书「当前页/总页数」（用户 2026-12-06：去掉小图标、电量和百分比）。和页眉一样用 [SecondaryInk] 淡印，让位给正文（用户 2026-12-29）。
  * [visible] = false 时只留出位置不写字（用户 2026-12-15 的沉浸开关）：版心不动、不重排，切换只刷一次。
  */
 @Composable
@@ -463,17 +463,17 @@ internal fun PageFooter(info: PageInfo?, visible: Boolean = true) {
     }
     val tick = minuteTick()
     Box(Modifier.fillMaxWidth().height(FooterHeight).padding(start = ScreenMargin, end = ScreenMargin, bottom = ChromeEdgeInset)) {
-        Text(currentTime(tick), Modifier.align(Alignment.CenterStart), fontSize = InkType.PageChrome)
-        if (info != null) Text(info.toString(), Modifier.align(Alignment.CenterEnd), fontSize = InkType.PageChrome)
+        Text(currentTime(tick), Modifier.align(Alignment.CenterStart), color = SecondaryInk, fontSize = InkType.PageChrome)
+        if (info != null) Text(info.toString(), Modifier.align(Alignment.CenterEnd), color = SecondaryInk, fontSize = InkType.PageChrome)
     }
 }
 
-/** 页眉：左上角的章名（目录里的标题，文字模式才有；用户 2026-10-29 指定从页脚移上来）。 */
+/** 页眉：左上角的章名（目录里的标题，文字模式才有；用户 2026-10-29 指定从页脚移上来）。[visible] 同 [PageFooter]：关掉时只留白。 */
 @Composable
-internal fun PageHeader(chapter: String?) {
+internal fun PageHeader(chapter: String?, visible: Boolean) {
     Box(Modifier.fillMaxWidth().height(HeaderHeight).padding(start = ScreenMargin, end = ScreenMargin, top = ChromeEdgeInset)) {
-        if (!chapter.isNullOrEmpty()) {
-            Text(chapter, Modifier.align(Alignment.CenterStart), fontSize = InkType.PageChrome, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (visible && !chapter.isNullOrEmpty()) {
+            Text(chapter, Modifier.align(Alignment.CenterStart), color = SecondaryInk, fontSize = InkType.PageChrome, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -616,7 +616,7 @@ private fun TypePanel(mode: BookKind, style: ReaderStyle, fonts: List<UserFont>,
 }
 
 /**
- * 版式面板：行距 · 左右 · 上下 · 页脚 · 模式。两端是示意图标：紧 / 松的行、窄 / 宽的页边。漫画没有字，不出现行距。
+ * 版式面板：行距 · 左右 · 上下 · 信息 · 模式。两端是示意图标：紧 / 松的行、窄 / 宽的页边。漫画没有字，不出现行距。
  * 模式切换几乎不用（用户 2026-12-09：从顶栏右侧收进这里），放在最后一行。
  */
 @Composable
@@ -638,20 +638,20 @@ private fun LayoutPanel(mode: BookKind, style: ReaderStyle, onStyle: (ReaderStyl
         less = { SliderIcon(R.drawable.ic_margin_v_narrow) },
         more = { SliderIcon(R.drawable.ic_margin_v_wide) },
     ) { onStyle(style.copy(verticalMarginStep = it)) }
-    if (mode != BookKind.MANGA) FooterRow(style, onStyle)   // 漫画本来就没有页脚
+    if (mode != BookKind.MANGA) HeaderFooterRow(style, onStyle)   // 漫画本来就没有页眉页脚
     ModeRow(mode, onMode)
 }
 
-/** 页脚（时间、页码）显示 / 隐藏，和模式那一行同样三格对齐，第三格空着。 */
+/** 页眉页脚（章名、时间、页码）一起显示 / 隐藏。标签写「信息」：四个字的「页眉页脚」会把这行挤得和上下两行对不齐。和模式那一行同样三格对齐，第三格空着。 */
 @Composable
-private fun FooterRow(style: ReaderStyle, onStyle: (ReaderStyle) -> Unit) {
+private fun HeaderFooterRow(style: ReaderStyle, onStyle: (ReaderStyle) -> Unit) {
     Row(
         Modifier.fillMaxWidth().height(PanelRowHeight).padding(start = ScreenMargin, end = ScreenMargin),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PanelLabel("页脚")
-        ModeButton("显示", style.showFooter) { onStyle(style.copy(showFooter = true)) }
-        ModeButton("隐藏", !style.showFooter) { onStyle(style.copy(showFooter = false)) }
+        PanelLabel("信息")
+        ModeButton("显示", style.showHeaderFooter) { onStyle(style.copy(showHeaderFooter = true)) }
+        ModeButton("隐藏", !style.showHeaderFooter) { onStyle(style.copy(showHeaderFooter = false)) }
         Spacer(Modifier.weight(1f))
     }
 }

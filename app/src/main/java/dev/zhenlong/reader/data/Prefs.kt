@@ -25,8 +25,8 @@ data class ReaderStyle(
     val lineHeightStep: Int = DEFAULT_LINE_STEP,
     val marginStep: Int = DEFAULT_MARGIN_STEP,
     val verticalMarginStep: Int = DEFAULT_VERTICAL_MARGIN_STEP,
-    /** 页脚的时间、页码（用户 2026-12-15：可以关掉，更沉浸）。只是不画，版心不变、不重排。 */
-    val showFooter: Boolean = true,
+    /** 页眉的章名、页脚的时间和页码（用户 2026-12-15：可以关掉，更沉浸；12-29 起连页眉一起关）。只是不画，版心不变、不重排。 */
+    val showHeaderFooter: Boolean = true,
 ) {
     fun fontFor(cjkBook: Boolean): String? = if (cjkBook) cjkFont else latinFont
     fun withFont(cjkBook: Boolean, fileName: String?) = if (cjkBook) copy(cjkFont = fileName) else copy(latinFont = fileName)
@@ -98,7 +98,7 @@ class Prefs(private val context: Context) {
         val lineHeightStep = intPreferencesKey("${prefix}lineHeightStep")
         val hMarginStep = intPreferencesKey("${prefix}hMarginStep")
         val verticalMarginStep = intPreferencesKey("${prefix}verticalMarginStep")
-        val showFooter = booleanPreferencesKey("${prefix}showFooter")
+        val showHeaderFooter = booleanPreferencesKey("${prefix}showFooter")   // 旧键：原来只管页脚
     }
 
     private val textKeys = StyleKeys("")
@@ -127,7 +127,7 @@ class Prefs(private val context: Context) {
         lineHeightStep = (this[k.lineHeightStep] ?: d.lineHeightStep).coerceIn(0, ReaderStyle.LINE_STEPS - 1),
         marginStep = (this[k.hMarginStep] ?: legacyMargin ?: d.marginStep).coerceIn(0, ReaderStyle.MARGIN_STEPS - 1),
         verticalMarginStep = (this[k.verticalMarginStep] ?: d.verticalMarginStep).coerceIn(0, ReaderStyle.VERTICAL_MARGIN_STEPS - 1),
-        showFooter = this[k.showFooter] ?: d.showFooter,
+        showHeaderFooter = this[k.showHeaderFooter] ?: d.showHeaderFooter,
     )
 
     suspend fun setLibraryRootUri(uri: String) = context.dataStore.edit { it[libraryRootUri] = uri }
@@ -143,7 +143,7 @@ class Prefs(private val context: Context) {
         it[k.lineHeightStep] = style.lineHeightStep
         it[k.hMarginStep] = style.marginStep
         it[k.verticalMarginStep] = style.verticalMarginStep
-        it[k.showFooter] = style.showFooter
+        it[k.showHeaderFooter] = style.showHeaderFooter
         style.cjkFont?.let { name -> it[k.customFont] = name } ?: it.remove(k.customFont)
         style.latinFont?.let { name -> it[k.latinFont] = name } ?: it.remove(k.latinFont)
     }

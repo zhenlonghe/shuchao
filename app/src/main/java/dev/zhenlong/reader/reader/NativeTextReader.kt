@@ -360,7 +360,7 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
                 }
             },
     ) {
-        PageHeader(page?.title)
+        PageHeader(page?.title, style.showHeaderFooter)
         Box(
             Modifier.fillMaxWidth().weight(1f).padding(margins)
                 .onSizeChanged { vm.setTextViewport(it.width, it.height, density.density, density.density * density.fontScale) },
@@ -384,7 +384,7 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
             }
         }
         // 正文没出来之前不写页脚：否则开书时先出一行时间、再出正文，多刷一次
-        PageFooter(page?.let { PageInfo(it.bookPage, it.bookPages) }, style.showFooter && page != null)
+        PageFooter(page?.let { PageInfo(it.bookPage, it.bookPages) }, style.showHeaderFooter && page != null)
     }
 
     note?.takeIf { n -> page.let { it != null && it.layout === n.selection.layout && it.page == n.selection.page } }?.let { NotePopup(it, margins) }
