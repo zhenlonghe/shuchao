@@ -96,8 +96,8 @@ internal fun TocScreen(
     Column(Modifier.fillMaxSize().background(Color.White)) {
         TitleBar(if (highlights == null) "目录" else null, onBack) {
             if (highlights != null) {
-                // 两个页签，当前的加下划线（和工具条的模式切换一个说法）
-                Tab("目录", !showHighlights) { showHighlights = false }
+                // 「目录」左边不留内边距，和其他页的标题对齐。两个页签，当前的加下划线（和工具条的模式切换一个说法）
+                Tab("目录", !showHighlights, startPadding = 0.dp) { showHighlights = false }
                 Tab("划线", showHighlights) { showHighlights = true }
             }
         }
@@ -201,8 +201,8 @@ private fun PageSeekBar(progress: PageInfo, onSeek: (Int) -> Unit) {
 }
 
 @Composable
-private fun Tab(label: String, selected: Boolean, onClick: () -> Unit) {
-    Box(Modifier.fillMaxHeight().clickable(onClick = onClick).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+private fun Tab(label: String, selected: Boolean, startPadding: Dp = 10.dp, onClick: () -> Unit) {
+    Box(Modifier.fillMaxHeight().clickable(onClick = onClick).padding(start = startPadding, end = 10.dp), contentAlignment = Alignment.Center) {
         Text(label, fontSize = InkType.Title, textDecoration = if (selected) TextDecoration.Underline else null)
     }
 }

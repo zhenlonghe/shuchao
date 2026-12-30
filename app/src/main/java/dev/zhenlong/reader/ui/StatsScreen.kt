@@ -66,7 +66,7 @@ private val WEEKDAYS = listOf("一", "二", "三", "四", "五", "六", "日")
 
 /**
  * 阅读统计（用户 2026-12-09），从书架搜索框右端的图标进来（用户 2026-12-30，原在设置里）。顶栏右侧「周 月 年」切视图，下面一行「‹ 2026年12月 ›」翻周期：
- * 周 = 七根柱子；月 = 日历，每天按时长深浅着色；年 = GitHub 式热力图 + 十二个月的柱子。
+ * 周 = 七根柱子；月 = 日历，每天按时长深浅着色；年 = GitHub 式热力图（用户 2026-12-30 去掉了下面的月柱：同一份数据画两遍）。
  * 再往下是这段时间读过的书（按时长排，整屏分页），点一本进它自己的统计（[BookStatsScreen]）。
  * 数据是 ReaderApp 里常驻的值，首帧就是完整页面。已经不在书库里的书不列（时长还在，书回来再出现）。
  */
@@ -112,16 +112,7 @@ fun StatsScreen(onBack: () -> Unit, onOpenBook: (String) -> Unit) {
                     current = (today.toEpochDay() - range.start.toEpochDay()).toInt(),
                 )
                 StatsPeriod.MONTH -> MonthCalendar(range.start, perDay, today)
-                StatsPeriod.YEAR -> {
-                    YearHeatmap(anchor.year, perDay, today)
-                    Spacer(Modifier.height(16.dp))
-                    BarChart(
-                        values = monthTotals(anchor.year, perDay),
-                        labels = (1..12).map { "$it" },
-                        current = if (today.year == anchor.year) today.monthValue - 1 else -1,
-                        height = 96.dp,
-                    )
-                }
+                StatsPeriod.YEAR -> YearHeatmap(anchor.year, perDay, today)
             }
         }
         val books = remember(library) { library?.all?.associateBy { it.id }.orEmpty() }
@@ -138,7 +129,7 @@ fun StatsScreen(onBack: () -> Unit, onOpenBook: (String) -> Unit) {
     }
 }
 
-/** 一本书的统计：累计 / 读了几天 / 最近一次，按年的热力图和每月柱子。 */
+/** 一本书的统计：累计 / 读了几天 / 最近一次，按年的热力图。 */
 @Composable
 fun BookStatsScreen(bookId: String, onBack: () -> Unit) {
     val app = LocalContext.current.applicationContext as ReaderApp
@@ -177,13 +168,6 @@ fun BookStatsScreen(bookId: String, onBack: () -> Unit) {
         )
         Column(Modifier.padding(horizontal = ScreenMargin)) {
             YearHeatmap(year, perDay, today)
-            Spacer(Modifier.height(24.dp))
-            BarChart(
-                values = monthTotals(year, perDay),
-                labels = (1..12).map { "$it" },
-                current = if (today.year == year) today.monthValue - 1 else -1,
-                height = 120.dp,
-            )
         }
     }
 }
@@ -248,11 +232,12 @@ private fun DurationRow(title: String, seconds: Int, height: Dp, onClick: () -> 
 }
 
 /**
- * 柱状图：黑柱、顶上写时长、底下一道描边灰基线和标签。[current] = 今天 / 这个月那一根，标签加粗。
+ * 柱状图：黑柱、顶上写时长、底下一道描边灰基线和标签。[current] = 今天那一根，标签加粗。
  * 柱高按这组里的最大值等比，所以只看相对多少；具体数写在柱顶。
  */
 @Composable
-private fun BarChart(values: List<Int>, labels: List<String>, current: Int, height: Dp = 140.dp) {
+private fun BarChart(values: List<Int>, labels: List<String>, current: Int) {
+    val height = 140.dp
     val max = values.maxOrNull()?.takeIf { it > 0 } ?: 1
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().height(height), verticalAlignment = Alignment.Bottom) {
@@ -391,15 +376,6 @@ private fun HeatLegend() {
         }
         Text("多", Modifier.padding(start = 6.dp), fontSize = InkType.PageChrome, color = SecondaryInk)
     }
-}
-
-private fun monthTotals(year: Int, perDay: Map<Long, Int>): List<Int> {
-    val totals = IntArray(12)
-    for ((day, s) in perDay) {
-        val date = LocalDate.ofEpochDay(day)
-        if (date.year == year) totals[date.monthValue - 1] += s
-    }
-    return totals.toList()
 }
 
 private fun summaryOf(total: Int, days: Int): String =

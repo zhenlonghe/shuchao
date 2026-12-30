@@ -48,7 +48,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
 ## 用户后续决定（覆盖 SPEC）
 
 - **没有设置页**（用户 2026-12-30，下面提到「设置页 / 设置」的都以这条为准）：只给自己这台设备用，书固定在 `/sdcard/Books`、字体在 `/sdcard/Fonts`（`ui/Saf.kt` 的 `LIBRARY_FOLDER` / `FONTS_FOLDER`）。
-  搜索框右端从齿轮换成 `ic_stats`，直接进阅读统计；书库选择、「重新扫描」（下拉两次就是）、版本号都去掉了。
+  搜索框右端从齿轮换成 `ic_stats`，直接进阅读统计；胶囊里的图标（放大镜 / 返回 / 清空 / 统计）同一个 `SecondaryInk` 灰、上屏同为 ≈ 2px 粗；书库选择、「重新扫描」（下拉两次就是）、版本号都去掉了。
   SAF 授权必须由人点一次（重装后），所以选择器直接停在这两个目录：书架空着时点「选择书库文件夹」，字体面板没授权时点「选择字体文件夹…」。
   授权失效 / 写不进 `Marginalia.txt` 时，搜索框里写一句，点那句话重选（真机用假 URI 走过一遍）
 - 设置页**不提供**：音量键翻页、默认漫画方向、漫画对比度增强、整页刷新间隔——「这些按系统的来」。对应 DataStore 键已删除。
@@ -254,8 +254,8 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
 - `reader/ReadingClock.kt` 纯内存（单调时钟），停表时才写一次库；Room DB v6 `ReadingDay(bookId, day=epochDay, seconds)`（`MIGRATION_5_6`），同书同天累加；删书不删时长
 - 汇总 `data/ReadingStats.kt`（周期区间 / 每天 / 每本 / 热力档位，纯函数有单测），`ReaderApp.readingStats` 常驻、等书库加载完才查
 - **只在一个地方看**（用户定：工具条、长按菜单里的时长试过、撤了，太散）：书架搜索框右端的图标 →「阅读统计」（`ui/StatsScreen.kt`）。
-  顶栏「周 月 年」+「‹ 周期 ›」翻页：周 = 7 根柱；月 = 日历按深浅着色；年 = GitHub 式热力图 + 12 个月柱；下面是这段时间读过的书（按时长），
-  点一本进 `BookStatsScreen`（累计 / 读过几天 / 最近 + 这本书的年热力图和月柱）。热力 4 档固定阈值 15 分 / 半小时 / 1 小时，
+  顶栏「周 月 年」+「‹ 周期 ›」翻页：周 = 7 根柱；月 = 日历按深浅着色；年 = GitHub 式热力图（12-30 去掉 12 个月柱，同一份数据不画两遍）；下面是这段时间读过的书（按时长），
+  点一本进 `BookStatsScreen`（累计 / 读过几天 / 最近 + 这本书的年热力图）。热力 4 档固定阈值 15 分 / 半小时 / 1 小时，
   灰阶 `HeatLevels`（InkTheme 里唯一的颜色例外，最浅 #AAA，#CCC 在彩膜上是白）
 - `Marginalia.txt` 每本书段头「阅读时长：…」（只有有划线的书）
 - 真机看效果：adb shell 是 root 但没有 sqlite3 → force-stop 后 pull `library.db*`，本机 sqlite3 插假数据、`wal_checkpoint(TRUNCATE)`，push 回去删 -wal/-shm、chown/chmod 660；看完按记下的 (bookId, day) 删掉

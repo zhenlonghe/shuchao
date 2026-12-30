@@ -79,6 +79,7 @@ import dev.zhenlong.reader.ui.OnePx
 import dev.zhenlong.reader.ui.EdgeGray
 import dev.zhenlong.reader.ui.InkType
 import dev.zhenlong.reader.ui.SecondaryInk
+import dev.zhenlong.reader.ui.TitleBar
 import dev.zhenlong.reader.ui.TopBarHeight
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
@@ -207,7 +208,7 @@ fun ReaderScreen(onBack: () -> Unit, onNextVolume: (String) -> Unit, host: Reade
 @Composable
 private fun CannotOpen(onBack: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
-        Row(Modifier.padding(horizontal = ScreenMargin - BarIconInset)) { BarIcon(R.drawable.ic_back, "返回", onBack) }
+        TitleBar(null, onBack)
         Text("无法打开这本书", Modifier.align(Alignment.Center), fontSize = InkType.Body)
     }
 }

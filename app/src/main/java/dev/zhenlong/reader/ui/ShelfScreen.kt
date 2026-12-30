@@ -298,7 +298,7 @@ private fun SearchPill(hint: String, onHint: (() -> Unit)?, onSearch: () -> Unit
                 Text(hint, color = CaptionGray, fontSize = InkType.Control, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        PillIcon(R.drawable.ic_stats, "阅读统计", tint = CaptionGray, onClick = onStats)   // 和左边的放大镜同色（用户 2026-12-30）
+        PillIcon(R.drawable.ic_stats, "阅读统计", onStats)
     }
 }
 
@@ -330,7 +330,7 @@ private fun SearchBar(initial: String, onQuery: (String) -> Unit, onClose: () ->
     PillRow {
         // 和 🔍 占同一块位置（左 14 + 18 + 右 8），点区是整块高度
         Box(Modifier.fillMaxHeight().clickable(onClick = onClose), contentAlignment = Alignment.Center) {
-            Image(painterResource(R.drawable.ic_back), "返回", Modifier.padding(start = 14.dp, end = 8.dp).size(18.dp))
+            Image(painterResource(R.drawable.ic_back), "返回", Modifier.padding(start = 14.dp, end = 8.dp).size(18.dp), colorFilter = ColorFilter.tint(CaptionGray))
         }
         val style = TextStyle(color = Color.Black, fontSize = InkType.Control)
         BasicTextField(
@@ -397,11 +397,11 @@ private fun PillSearchIcon() {
     )
 }
 
-
+/** 胶囊里的图标（放大镜、返回、清空、统计）都是同一个灰、同样粗细（用户 2026-12-30）：右边两个按 20dp 显示，描边 1.35 = 左边两个 18dp、描边 1.5。 */
 @Composable
-private fun PillIcon(resId: Int, description: String, tint: Color = Color.Black, onClick: () -> Unit) {
+private fun PillIcon(resId: Int, description: String, onClick: () -> Unit) {
     Box(Modifier.fillMaxHeight().width(PillIconWidth).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Image(painterResource(resId), description, Modifier.size(20.dp), colorFilter = ColorFilter.tint(tint))
+        Image(painterResource(resId), description, Modifier.size(20.dp), colorFilter = ColorFilter.tint(CaptionGray))
     }
 }
 
