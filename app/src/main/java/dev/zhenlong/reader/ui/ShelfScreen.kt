@@ -298,7 +298,7 @@ private fun SearchPill(hint: String, onHint: (() -> Unit)?, onSearch: () -> Unit
                 Text(hint, color = CaptionGray, fontSize = InkType.Control, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        PillIcon(R.drawable.ic_stats, "阅读统计", onStats)
+        PillIcon(R.drawable.ic_stats, "阅读统计", tint = CaptionGray, onClick = onStats)   // 和左边的放大镜同色（用户 2026-12-30）
     }
 }
 
@@ -399,9 +399,9 @@ private fun PillSearchIcon() {
 
 
 @Composable
-private fun PillIcon(resId: Int, description: String, onClick: () -> Unit) {
+private fun PillIcon(resId: Int, description: String, tint: Color = Color.Black, onClick: () -> Unit) {
     Box(Modifier.fillMaxHeight().width(PillIconWidth).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Image(painterResource(resId), description, Modifier.size(20.dp))
+        Image(painterResource(resId), description, Modifier.size(20.dp), colorFilter = ColorFilter.tint(tint))
     }
 }
 
