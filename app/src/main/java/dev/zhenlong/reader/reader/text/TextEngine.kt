@@ -15,6 +15,7 @@ import android.text.Spanned
 import dev.zhenlong.reader.reader.JumpTrail
 import dev.zhenlong.reader.reader.PageEstimator
 import dev.zhenlong.reader.scan.EpubMetaParser
+import dev.zhenlong.reader.scan.InkTone
 import dev.zhenlong.reader.scan.ZipReader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -209,6 +210,21 @@ class TextEngine(
         return estimator.locate(chapter, page + 1)?.first
     }
 
+    /**
+     * 章内第 [offset] 个字在全书第几页（估算，全书进度条上标划线用）。没排过的章不知道总字数，
+     * 按已经排好的章「每字节多少字」折算：同一本书各章的标记疏密差不多，错也只错在这一章之内。
+     */
+    fun bookPageOf(chapter: Int, offset: Int): Int? {
+        layouts[chapter]?.takeIf { it.complete }?.let { return estimator.locate(chapter, it.pageOf(offset) + 1)?.first }
+        fun bytes(c: Int) = zip.entries[documents[c]]?.size ?: 0L
+        val length = layouts[chapter]?.content?.text?.length?.toDouble() ?: run {
+            val chars = layouts.values.sumOf { it.content.text.length.toLong() }
+            val known = layouts.keys.sumOf(::bytes)
+            if (known > 0) bytes(chapter) * chars.toDouble() / known else 0.0
+        }
+        return estimator.pageAt(chapter, if (length > 0) offset / length else 0.0)
+    }
+
     private fun load() {
         if (loader?.isActive == true) return
         loader = scope.launch {
@@ -280,7 +296,8 @@ class TextEngine(
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                 var sample = 1
                 while (bounds.outWidth / (sample * 2) >= span.width && bounds.outHeight / (sample * 2) >= span.height) sample *= 2
-                span.bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                span.bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample; inMutable = true })
+                    ?.let(InkTone::apply)
             }
         }
     }

@@ -3,6 +3,7 @@ package dev.zhenlong.reader.reader
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import dev.zhenlong.reader.scan.EpubMetaParser
+import dev.zhenlong.reader.scan.InkTone
 import dev.zhenlong.reader.scan.ZipReader
 
 /** 漫画的一页：一张图；个别不是图片的页（版权页之类）退化成纯文字。 */
@@ -20,7 +21,7 @@ class MangaSession(private val zip: ZipReader, val documents: List<String>) {
 
     fun indexOf(documentPath: String): Int? = documents.indexOf(documentPath).takeIf { it >= 0 }
 
-    /** 解码第 [index] 页，缩到不小于 [width]×[height] 的最小采样率。耗时，别在主线程调。 */
+    /** 解码第 [index] 页，缩到不小于 [width]×[height] 的最小采样率；彩页补色（[InkTone]），黑白页原样。耗时，别在主线程调。 */
     fun load(index: Int, width: Int, height: Int): MangaPage {
         val xhtml = runCatching { sample(index) }.getOrNull() ?: return MangaPage(index, null, "")
         val entry = (imageEntries[index] ?: MangaDetector.imageHref(xhtml)
@@ -34,7 +35,8 @@ class MangaSession(private val zip: ZipReader, val documents: List<String>) {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         var sample = 1
         while (bounds.outWidth / (sample * 2) >= width && bounds.outHeight / (sample * 2) >= height) sample *= 2
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample; inMutable = true })
+            ?.let(InkTone::apply)
         return MangaPage(index, bitmap, if (bitmap == null) "这一页的图片无法显示" else null)
     }
 

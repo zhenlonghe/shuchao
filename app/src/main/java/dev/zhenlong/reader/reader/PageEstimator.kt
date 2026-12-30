@@ -40,6 +40,12 @@ class PageEstimator(private val chapterBytes: List<Long>) {
         return (before + pageInChapter.coerceIn(1, pages[chapter])) to pages.sum()
     }
 
+    /** 第 [chapter] 章读到 [fraction]（0–1）在全书第几页。 */
+    fun pageAt(chapter: Int, fraction: Double): Int? {
+        val pages = chapterPages()?.getOrNull(chapter) ?: return null
+        return locate(chapter, (fraction * pages).toInt() + 1)?.first
+    }
+
     /** [locate] 反过来：全书第 [bookPage] 页（从 1 起）落在哪一章、章内第几页（从 0 起）、这章共几页。 */
     fun seek(bookPage: Int): Seek? {
         val pages = chapterPages() ?: return null

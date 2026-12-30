@@ -470,6 +470,7 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
                     ready.text.jump(item.chapter, Spot.Offset(item.highlight.startOffset))
                 },
                 progress = page?.let { PageInfo(it.bookPage, it.bookPages) },
+                highlightPage = { ready.text.bookPageOf(it.chapter, it.highlight.startOffset) },
                 onSeek = { p ->
                     jumpingFrom = page
                     ready.text.seek(p)

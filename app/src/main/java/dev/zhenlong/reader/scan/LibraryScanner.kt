@@ -35,7 +35,6 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.security.MessageDigest
 import kotlin.math.max
-import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
@@ -340,10 +339,11 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
         val w = bmp.width
         val h = bmp.height
         val px = IntArray(w * h)
+        val lut = InkTone.GAMMA_LUT
         bmp.getPixels(px, 0, w, 0, 0, w, h)
         for (i in px.indices) {
             val c = px[i]
-            px[i] = (0xFF shl 24) or (GAMMA_LUT[(c shr 16) and 0xFF] shl 16) or (GAMMA_LUT[(c shr 8) and 0xFF] shl 8) or GAMMA_LUT[c and 0xFF]
+            px[i] = (0xFF shl 24) or (lut[(c shr 16) and 0xFF] shl 16) or (lut[(c shr 8) and 0xFF] shl 8) or lut[c and 0xFF]
         }
         bmp.setPixels(px, 0, w, 0, 0, w, h)
     }
@@ -362,11 +362,8 @@ class LibraryScanner(private val context: Context, private val dao: LibraryDao) 
         const val WALK_PARALLELISM = 8
         const val PROGRESS_INTERVAL_MS = 300L
         const val THUMB_VERSION = 8   // 1 = 320px 宽原图；2 = 灰度（撤）；3/4 = 自动色阶（撤）；5 = 书架实际像素、彩色、饱和度 1.25、γ0.85；8 = 原书比例，不再统一裁 2:3（7 = 加后仰 5° 透视，撤了）
-        const val GAMMA = 0.85f
-        val GAMMA_LUT = IntArray(256) { ((it / 255f).pow(GAMMA) * 255f).roundToInt() }
-        const val SATURATION = 1.25f
         val INK_PAINT = Paint(Paint.FILTER_BITMAP_FLAG).apply {
-            colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(SATURATION) })
+            colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(InkTone.SATURATION) })
         }
         const val MAX_COVER_BYTES = 30L * 1024 * 1024
         val FOLDER_COVERS = listOf("cover.jpg", "cover.png")

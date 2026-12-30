@@ -21,4 +21,16 @@ class PageEstimatorTest {
         assertEquals(PageEstimator.Seek(2, 1, 2), e.seek(99))   // 越界夹到末页
         assertEquals(PageEstimator.Seek(0, 0, 4), e.seek(0))
     }
+
+    @Test
+    fun pageAtFraction() {
+        val e = PageEstimator(listOf(1000, 2000, 500))
+        assertNull(e.pageAt(0, 0.5))
+        e.record(0, 4)
+        assertEquals(1, e.pageAt(0, 0.0))
+        assertEquals(5, e.pageAt(1, 0.0))
+        assertEquals(9, e.pageAt(1, 0.5))
+        assertEquals(12, e.pageAt(1, 1.3))   // 估过头：夹在这一章里
+        assertNull(e.pageAt(3, 0.0))
+    }
 }

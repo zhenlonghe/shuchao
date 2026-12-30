@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
@@ -15,6 +16,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import dev.zhenlong.reader.ui.EdgeGray
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -71,6 +73,11 @@ private val ListBottomGap = 8.dp
 private val Indent = 20.dp
 private val SeekBarHeight = 56.dp
 private val SeekThumbRadius = 9.dp
+private val MarkWidth = 4.dp
+private val MarkHeight = 10.dp
+private val MarkSlot = 5.dp       // 比块宽多 1dp：相邻两块之间露一道白
+private val MarkGap = 3.dp
+private val MarkTapRange = 10.dp
 
 private enum class TocTab { TOC, EXCERPTS, WORDS }
 
@@ -81,6 +88,7 @@ internal class HighlightEntry(val highlight: Highlight, val chapter: Int, val ch
  * 目录：纯文本、缩进表示层级、整屏分页。[highlights] 不为 null 时（原生文字模式）顶上多一个「划线」页签，
  * 按书中顺序列出摘录，点了跳过去；书里有查过的词时再多一个「生词」（用户 2026-12-30：混在一起会把划线淹没）。[current] 是当前读到的那一项（[currentTocIndex]）：打开时翻到它所在的那一屏，字加粗。
  * [startPages]：每一项的起始页码（[tocStartPages]），淡写在行尾。
+ * [highlightPage]：一条划线估在全书第几页，标在进度条上。
  * 目录页签底下是全书进度条（[progress] 不为 null 时）：拖到第几页、松手跳过去——没有目录的书（《老人与海》）靠它快速翻。
  */
 @Composable
@@ -94,6 +102,7 @@ internal fun TocScreen(
     onPickHighlight: (HighlightEntry) -> Unit = {},
     progress: PageInfo? = null,
     onSeek: (Int) -> Unit = {},
+    highlightPage: (HighlightEntry) -> Int? = { null },
 ) {
     var chosenTab by rememberSaveable { mutableStateOf(TocTab.TOC) }
     val (words, excerpts) = remember(highlights) { highlights.orEmpty().partition { it.highlight.isLookup } }
@@ -110,7 +119,10 @@ internal fun TocScreen(
         when (tab) {
             TocTab.TOC -> {
                 Box(Modifier.weight(1f)) { TocList(entries, current, startPages, onPick) }
-                if (progress != null && progress.pages > 1) PageSeekBar(progress, onSeek)
+                if (progress != null && progress.pages > 1) {
+                    val marks = remember(excerpts, progress.pages) { excerpts.mapNotNull { h -> highlightPage(h)?.let { SeekMark(it, h) } } }
+                    PageSeekBar(progress, marks, onSeek, onPickHighlight)
+                }
             }
             TocTab.EXCERPTS -> HighlightList(excerpts, onPickHighlight)
             TocTab.WORDS -> WordList(words, onPickHighlight)
@@ -157,13 +169,17 @@ private fun TocList(entries: List<TocEntry>, current: Int, startPages: List<Int?
 /**
  * 全书进度条：细轨 + 已读段粗黑 + 圆钮（同版式面板的滑块），右边写「页/总页」。拖动时只改滑块和页码（局刷），
  * 松手才跳；点轨道上任一处也算。页码是估算的（[PageEstimator]），落点可能差几页。
+ *
+ * [marks]：划线标在轨道上方，用划线自己的颜色（用户 2026-12-30）。彩色只有 150ppi，一个彩色像素约 1dp，所以是 4dp 宽的小块、不是细线；
+ * 挤在一起的合成一块，取其中最多的颜色。**点**在小块附近就准确跳到那条划线（不经页码估算）；拖动不吸附，想停哪页停哪页。
  */
 @Composable
-private fun PageSeekBar(progress: PageInfo, onSeek: (Int) -> Unit) {
+private fun PageSeekBar(progress: PageInfo, marks: List<SeekMark>, onSeek: (Int) -> Unit, onPickHighlight: (HighlightEntry) -> Unit) {
     var dragging by remember { mutableStateOf<Int?>(null) }
     val shown = dragging ?: progress.page
     val pages = progress.pages
     val latestOnSeek by rememberUpdatedState(onSeek)
+    val latestOnPick by rememberUpdatedState(onPickHighlight)
     Row(
         Modifier.fillMaxWidth().height(SeekBarHeight).padding(start = ScreenMargin - SeekThumbRadius, end = ScreenMargin),
         verticalAlignment = Alignment.CenterVertically,
@@ -171,25 +187,29 @@ private fun PageSeekBar(progress: PageInfo, onSeek: (Int) -> Unit) {
         Canvas(
             Modifier.weight(1f).fillMaxHeight()
                 .semantics {
-                    contentDescription = "全书进度"
+                    contentDescription = if (marks.isEmpty()) "全书进度" else "全书进度，${marks.size} 处划线"
                     stateDescription = "第 $shown 页，共 $pages 页"
                     progressBarRangeInfo = ProgressBarRangeInfo(shown.toFloat(), 1f..pages.toFloat())
                     setProgress { target -> latestOnSeek(target.roundToInt().coerceIn(1, pages)); true }
                 }
-                .pointerInput(pages) {
+                .pointerInput(pages, marks) {
                     val inset = SeekThumbRadius.toPx()
                     fun pageAt(x: Float) = (1 + ((x - inset) / (size.width - inset * 2)) * (pages - 1)).roundToInt().coerceIn(1, pages)
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         var page = pageAt(down.position.x)
                         dragging = page
+                        var dragged = false
                         drag(down.id) { change ->
+                            if (abs(change.position.x - down.position.x) > viewConfiguration.touchSlop) dragged = true
                             page = pageAt(change.position.x)
                             dragging = page
                             change.consume()
                         }
                         dragging = null
-                        latestOnSeek(page)
+                        fun distance(m: SeekMark) = abs(inset + (size.width - inset * 2) * (m.page - 1) / (pages - 1) - down.position.x)
+                        val near = if (dragged) null else marks.minByOrNull(::distance)?.takeIf { distance(it) <= MarkTapRange.toPx() }
+                        if (near != null) latestOnPick(near.entry) else latestOnSeek(page)
                     }
                 },
         ) {
@@ -197,6 +217,13 @@ private fun PageSeekBar(progress: PageInfo, onSeek: (Int) -> Unit) {
             val y = size.height / 2
             val x = inset + (size.width - inset * 2) * (shown - 1) / (pages - 1)
             drawLine(EdgeGray, Offset(inset, y), Offset(size.width - inset, y), strokeWidth = 1f)
+            val slot = MarkSlot.toPx()
+            val mark = Size(MarkWidth.toPx(), MarkHeight.toPx())
+            marks.groupBy { ((size.width - inset * 2) * (it.page - 1) / (pages - 1) / slot).roundToInt() }.forEach { (i, group) ->
+                val color = group.groupingBy { it.entry.highlight.color }.eachCount().maxBy { it.value }.key
+                // 在圆钮上方，读到划线那一页时也不被盖住
+                drawRect(Color(highlightColor(color)), Offset(inset + i * slot - mark.width / 2, y - inset - MarkGap.toPx() - mark.height), mark)
+            }
             drawLine(Color.Black, Offset(inset, y), Offset(x, y), strokeWidth = 2.dp.toPx())
             drawCircle(Color.Black, inset, Offset(x, y))
         }
@@ -207,6 +234,9 @@ private fun PageSeekBar(progress: PageInfo, onSeek: (Int) -> Unit) {
         )
     }
 }
+
+/** 进度条上的一条划线：估算在全书第 [page] 页。 */
+private class SeekMark(val page: Int, val entry: HighlightEntry)
 
 @Composable
 private fun Tab(label: String, selected: Boolean, startPadding: Dp = 10.dp, onClick: () -> Unit) {
