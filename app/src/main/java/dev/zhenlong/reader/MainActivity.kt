@@ -16,7 +16,6 @@ import androidx.navigation.navArgument
 import dev.zhenlong.reader.reader.ARG_NEXT_VOLUME
 import dev.zhenlong.reader.reader.ReaderScreen
 import dev.zhenlong.reader.ui.InkTheme
-import dev.zhenlong.reader.ui.SettingsScreen
 import dev.zhenlong.reader.ui.BookStatsScreen
 import dev.zhenlong.reader.ui.StatsScreen
 import dev.zhenlong.reader.ui.ShelfScreen
@@ -46,7 +45,7 @@ class MainActivity : FragmentActivity() {
         super.onCreate(null)
         // 内容始终铺满整个窗口、自己让开系统栏和键盘：进出阅读器时状态栏的隐现只动顶上那一条，
         // 不会让整页重新布局；键盘弹出时窗口也不缩小（窗口是透明的，缩小会漏出桌面）。
-        // 书架 / 设置用系统状态栏（用户 2026-11-01：不再自绘时间电量），阅读器里沉浸（ReaderScreen.Immersive）
+        // 书架 / 统计用系统状态栏（用户 2026-11-01：不再自绘时间电量），阅读器里沉浸（ReaderScreen.Immersive）
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContent {
             InkTheme {
@@ -62,10 +61,9 @@ class MainActivity : FragmentActivity() {
                     composable("shelf") {
                         ShelfScreen(
                             onOpenBook = { nav.navigate("reader/${it.id}") },
-                            onOpenSettings = { nav.navigate("settings") },
+                            onOpenStats = { nav.navigate("stats") },
                         )
                     }
-                    composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }, onOpenStats = { nav.navigate("stats") }) }
                     composable("stats") { StatsScreen(onBack = { nav.popBackStack() }, onOpenBook = { nav.navigate("stats/$it") }) }
                     composable("stats/{bookId}") { entry ->
                         BookStatsScreen(checkNotNull(entry.arguments?.getString("bookId")), onBack = { nav.popBackStack() })

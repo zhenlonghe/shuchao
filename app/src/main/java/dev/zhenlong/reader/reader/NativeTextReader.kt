@@ -1,6 +1,5 @@
 package dev.zhenlong.reader.reader
 
-import android.provider.DocumentsContract
 import android.text.Spanned
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -54,6 +53,7 @@ import dev.zhenlong.reader.reader.text.LinkSpan
 import dev.zhenlong.reader.reader.text.Mark
 import dev.zhenlong.reader.reader.text.Spot
 import dev.zhenlong.reader.reader.text.TextPage
+import dev.zhenlong.reader.ui.FONTS_FOLDER
 import dev.zhenlong.reader.ui.launchOrToast
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -430,9 +430,7 @@ internal fun NativeTextReader(ready: HostState.Ready, vm: ReaderHostViewModel, o
             cjkBook = vm.cjkBook,
             panel = c.panel,
             onRefreshFonts = vm::refreshFonts,
-            onPickFontsFolder = {
-                pickFontsFolder.launchOrToast(activity, DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Fonts"))
-            },
+            onPickFontsFolder = { pickFontsFolder.launchOrToast(activity, FONTS_FOLDER) },
             onBack = exit,
             onStyle = vm::setTextStyle,
             onPanel = { chrome = Chrome.Bars(it.takeIf { p -> p != c.panel }) },

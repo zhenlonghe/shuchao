@@ -1,6 +1,7 @@
 package dev.zhenlong.reader.ui
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.Log
@@ -113,7 +114,33 @@ class ShelfViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 搜索框露出来后再下拉：重新扫描书库（增量，没变的书不重读）。扫描中再拉会被忽略。 */
     fun rescan() {
-        reader.settings.value?.libraryRootUri?.let { reader.startScan(android.net.Uri.parse(it)) }
+        reader.settings.value?.libraryRootUri?.let { reader.startScan(Uri.parse(it)) }
+    }
+
+    /** 划线 / 备份写不进书库文件夹（授权只有读）：要重新选一次。 */
+    val exportBlocked: StateFlow<Boolean> = reader.highlightExportBlocked
+
+    fun setLibraryRoot(uri: Uri) {
+        val resolver = reader.contentResolver
+        val settings = reader.settings.value
+        // 要写：划线统一导出到书库根目录的文本文件（HighlightExport）。系统选择器给的授权本来就含写，拿不到写就只拿读
+        runCatching {
+            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }.onFailure { resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        // 只释放旧书库的授权（读写都放，新版拿的是读写）；字体文件夹的授权要留着。
+        // 旧书库恰好也是字体文件夹时不放：字体还要从那里读
+        val fontsFolder = settings?.fontsFolderUri?.let(Uri::parse)
+        settings?.libraryRootUri?.let(Uri::parse)?.takeIf { it != uri && it != fontsFolder }?.let { old ->
+            val held = resolver.persistedUriPermissions.firstOrNull { it.uri == old }
+            val flags = (if (held?.isReadPermission != false) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or
+                (if (held?.isWritePermission == true) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
+            runCatching { resolver.releasePersistableUriPermission(old, flags) }
+        }
+        viewModelScope.launch {
+            reader.prefs.setLibraryRootUri(uri.toString())
+            reader.startScan(uri)
+            reader.exportHighlights()
+        }
     }
 
     private val dao get() = reader.db.dao()

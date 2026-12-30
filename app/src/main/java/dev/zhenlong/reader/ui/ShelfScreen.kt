@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.DisplayMetrics
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -144,7 +146,7 @@ fun shelfCoverWidthPx(metrics: DisplayMetrics): Int =
 @Composable
 fun ShelfScreen(
     onOpenBook: (Book) -> Unit,
-    onOpenSettings: () -> Unit,
+    onOpenStats: () -> Unit,
     vm: ShelfViewModel = viewModel(),
 ) {
     val ui = vm.ui.collectAsStateWithLifecycle().value
@@ -157,6 +159,12 @@ fun ShelfScreen(
     // 顶层书架（含刚点开搜索、还没输字时）按最近阅读 / 新加入排；套内按卷序，搜索结果按书名
     val topLevel = ui.seriesName == null && ui.query.isNullOrBlank()
     val items = if (topLevel) remember(ui.items, reads, ui.pinned) { arrangeByRecent(ui.items, reads, ui.pinned) } else ui.items
+    val exportBlocked = vm.exportBlocked.collectAsStateWithLifecycle().value
+    val context = LocalContext.current
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) vm.setLibraryRoot(uri)
+    }
+    val pickFolder = { folderPicker.launchOrToast(context, LIBRARY_FOLDER) }
     // 菜单贴着长按的那本书：书架内容一变（扫描完重排、翻屏）位置就不对了，跟着收起
     var menuFor by remember(items, ui.page) { mutableStateOf<ShelfMenuTarget?>(null) }
     val screen = remember { CoordinatesHolder() }
@@ -164,14 +172,14 @@ fun ShelfScreen(
     val message: Pair<String, (() -> Unit)?>? = when {
         // 已经有书时扫描（下拉刷新）不换掉书架，只在搜索框里写一句：整屏换成提示再换回来，墨水屏要多刷两次
         scan is ScanState.Running && items.isEmpty() && ui.query.isNullOrBlank() -> (if (scan.total > 0) "正在扫描 ${scan.done}/${scan.total}" else "正在扫描") to null
-        !ui.hasLibraryRoot -> "在设置里选择书库文件夹" to onOpenSettings
-        scan is ScanState.Failed && items.isEmpty() -> scan.message to onOpenSettings
+        !ui.hasLibraryRoot -> "选择书库文件夹" to pickFolder
+        scan is ScanState.Failed && items.isEmpty() -> "${scan.message}，点这里重新选择" to pickFolder
         items.isEmpty() -> (if (ui.query.isNullOrBlank()) "书库里没有 EPUB" else "没有匹配的书") to null
         else -> null
     }
-    // 主书架默认只有书（用户 2026-12-26，取代 11-03 的常驻）：下拉才露出搜索框（右端是设置），上滑 / 翻屏 / 返回键收起。
+    // 主书架默认只有书（用户 2026-12-26，取代 11-03 的常驻）：下拉才露出搜索框（右端是阅读统计），上滑 / 翻屏 / 返回键收起。
     // 露出来以后再下拉 = 刷新书架（用户 2026-12-28，取代每次回到书架自动扫一遍）。
-    // 出了提示语（没选书库、没有书）时一直在，否则没有别的路去设置
+    // 出了提示语（没选书库、没有书）时一直在
     val home = ui.seriesName == null && ui.query == null
     var barShown by remember { mutableStateOf(false) }
 
@@ -184,16 +192,23 @@ fun ShelfScreen(
         }
     }
 
+    // 平时用不到选文件夹（用户 2026-12-30 去掉了设置页）；只有授权失效 / 写不进去时，提示写在搜索框里，点提示重选
+    val folderProblem = when {
+        message != null -> null
+        scan is ScanState.Failed -> "${scan.message}，点这里重新选择"
+        exportBlocked -> "划线写不进书库，点这里重新选择文件夹"
+        else -> null
+    }
     val searchPill = @Composable {
         SearchPill(
             hint = when {
                 message != null -> ""
                 scan is ScanState.Running -> "正在刷新书架…"   // 不写进度数字：每变一次就局刷一次
-                scan is ScanState.Failed -> scan.message
-                else -> ""
+                else -> folderProblem.orEmpty()
             },
+            onHint = pickFolder.takeIf { folderProblem != null && scan !is ScanState.Running },
             onSearch = { barShown = false; vm.startSearch() },
-            onSettings = onOpenSettings,
+            onStats = onOpenStats,
         )
     }
     Box(
@@ -268,17 +283,22 @@ fun ShelfScreen(
 }
 
 /**
- * 顶层书架的搜索框（用户 2026-11-03，参考微信读书）：圆角胶囊，左 🔍、最右设置齿轮，不写提示语、不画竖线（用户 2026-11-03：都知道怎么搜）。点框 = 进搜索。
- * 平时收着，下拉才出现（用户 2026-12-26）。[hint]：正在刷新 / 扫描失败时写一句。
+ * 顶层书架的搜索框（用户 2026-11-03，参考微信读书）：圆角胶囊，左 🔍、最右阅读统计（用户 2026-12-30，原为设置齿轮），不写提示语、不画竖线（用户 2026-11-03：都知道怎么搜）。点框 = 进搜索。
+ * 平时收着，下拉才出现（用户 2026-12-26）。[hint]：正在刷新 / 书库文件夹出问题时写一句；[onHint] 非 null = 点这句话做别的事，不进搜索（🔍 照常）。
  */
 @Composable
-private fun SearchPill(hint: String, onSearch: () -> Unit, onSettings: () -> Unit) {
+private fun SearchPill(hint: String, onHint: (() -> Unit)?, onSearch: () -> Unit, onStats: () -> Unit) {
     PillRow {
         Row(Modifier.weight(1f).fillMaxHeight().clickable(onClick = onSearch), verticalAlignment = Alignment.CenterVertically) {
             PillSearchIcon()
-            Text(hint, color = CaptionGray, fontSize = InkType.Control, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Box(
+                Modifier.weight(1f).fillMaxHeight().then(if (onHint != null) Modifier.clickable(onClick = onHint) else Modifier),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text(hint, color = CaptionGray, fontSize = InkType.Control, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
-        PillIcon(R.drawable.ic_settings, "设置", onSettings)
+        PillIcon(R.drawable.ic_stats, "阅读统计", onStats)
     }
 }
 
@@ -295,7 +315,7 @@ private fun SeriesBar(name: String, count: Int, onBack: () -> Unit) {
 }
 
 /**
- * 搜索中：同一个胶囊，🔍 换成返回箭头（点了退出搜索，同返回键），中间是输入框，最右的设置换成清空（有字时才有）。
+ * 搜索中：同一个胶囊，🔍 换成返回箭头（点了退出搜索，同返回键），中间是输入框，最右的统计换成清空（有字时才有）。
  * 框的位置、大小、输入框的起点都不变，只换图标。
  */
 @Composable
@@ -331,7 +351,7 @@ private fun SearchBar(initial: String, onQuery: (String) -> Unit, onClose: () ->
                 }
             },
         )
-        // 清空按钮的位置始终占着（和设置齿轮同宽），输入第一个字时输入框不会变窄
+        // 清空按钮的位置始终占着（和统计图标同宽），输入第一个字时输入框不会变窄
         Box(Modifier.fillMaxHeight().width(PillIconWidth)) {
             if (text.isNotEmpty()) {
                 PillIcon(R.drawable.ic_close, "清空") {

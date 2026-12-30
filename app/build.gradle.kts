@@ -59,7 +59,6 @@ android {
     }
     buildFeatures {
         compose = true
-        buildConfig = true
     }
     lint {
         // SPEC §3 固定 targetSdk 30

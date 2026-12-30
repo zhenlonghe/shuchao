@@ -4,7 +4,6 @@ package dev.zhenlong.reader.reader
 
 import android.content.Context
 import android.graphics.Color as AndroidColor
-import android.provider.DocumentsContract
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -98,6 +97,7 @@ import dev.zhenlong.reader.ui.currentTime
 import dev.zhenlong.reader.ui.minuteTick
 import dev.zhenlong.reader.ui.ScreenMargin
 import dev.zhenlong.reader.scan.TocItem
+import dev.zhenlong.reader.ui.FONTS_FOLDER
 import dev.zhenlong.reader.ui.launchOrToast
 import dev.zhenlong.reader.ui.verticalPageSwipe
 import kotlin.math.roundToInt
@@ -146,9 +146,6 @@ private const val REVEAL_DELAY_MS = 120L
 private const val FONT_ROWS = 2
 private val SliderThumbRadius = 9.dp
 
-/** 选字体文件夹时，让系统选择器直接落在 /sdcard/Fonts。 */
-private val DEFAULT_FONTS_FOLDER =
-    DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Fonts")
 private const val PAGE_INFO_JS =
     "(function(){var w=window.innerWidth,e=document.scrollingElement;" +
         "return Math.round(Math.abs(e.scrollLeft)/w)+','+Math.round(e.scrollWidth/w);})()"
@@ -400,7 +397,7 @@ private fun ReaderContent(ready: ReaderState.Ready, vm: ReaderViewModel, cjkBook
             fonts = fonts,
             cjkBook = cjkBook,
             panel = c.panel,
-            onPickFontsFolder = { pickFontsFolder.launchOrToast(activity, DEFAULT_FONTS_FOLDER) },
+            onPickFontsFolder = { pickFontsFolder.launchOrToast(activity, FONTS_FOLDER) },
             onRefreshFonts = vm::refreshFonts,
             onBack = exit,
             onStyle = vm::setStyle,
@@ -685,7 +682,7 @@ private class FontChoice(val label: String, val family: ComposeFontFamily?, val 
 /**
  * 字体方块（用户 2026-11-03 参考微信读书；12-06 并进字体面板）：三列，每块用那个字体本身写出它的名字（name 表里的家族名，见 [FontNames]）。
  * 只列字体文件夹里的字体（系统字体不占格子，只在没选 / 文件不在时兜底）；中文书、西文书各记各的（[ReaderStyle.fontFor]），
- * 上面一行左边标题「Font」，右边文件夹图标 = 更换文件夹（用户 2026-12-23）。文件夹还没选时整块只有一个「选择字体文件夹…」。
+ * 再点一次选中的 = 退回系统字体。上面没有标题行（用户 2026-12-30）；文件夹还没授权时整块只有一个「选择字体文件夹…」。
  * 两行放不下就整屏分页（上下滑），右边距里是和书架同款的滚动提示条。
  * 选中的那块描黑粗边，其余 #999 细边（不铺灰底：彩膜上浅灰底就是白）。
  * 中文书只列有汉字的字体，西文书只列没有汉字的（用户 2026-12-23）。名字和 Typeface 在 IO 线程按屏读，读好一屏整屏换上；读过的有缓存，首帧就对。
@@ -712,26 +709,16 @@ private fun FontGrid(style: ReaderStyle, fonts: List<UserFont>, cjkBook: Boolean
         fonts.isEmpty() -> listOf(FontChoice("选择字体文件夹…", null, false, hint = true, onPick = onPickFolder))
         shown?.total == 0 -> listOf(FontChoice(if (cjkBook) "没有中文字体" else "没有西文字体", null, false, hint = true, onPick = onPickFolder))
         else -> shown?.tiles.orEmpty().map { t ->
-            FontChoice(t.label, t.family, t.font.fileName == chosen) { onStyle(style.withFont(cjkBook, t.font.fileName)) }
+            val selected = t.font.fileName == chosen
+            // 再点一次选中的 = 取消，退回系统字体（用户 2026-12-30）
+            FontChoice(t.label, t.family, selected) { onStyle(style.withFont(cjkBook, t.font.fileName.takeIf { !selected })) }
         }
     }
 
-    if (fonts.isNotEmpty()) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = ScreenMargin, end = ScreenMargin - BarIconInset - 2.dp, top = FontTileGap),   // 2dp：图标自带的边，让字形右缘对齐方块
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Font", Modifier.weight(1f), fontSize = InkType.Caption, color = SecondaryInk, maxLines = 1)
-            Image(
-                painterResource(R.drawable.ic_folder), "更换字体文件夹",
-                Modifier.clickable(onClick = onPickFolder).padding(horizontal = BarIconInset, vertical = 6.dp).size(20.dp),
-            )
-        }
-    }
     Box(Modifier.fillMaxWidth()) {
         Column(
             Modifier.fillMaxWidth().verticalPageSwipe(current, pageCount) { turn(it) }
-                .padding(start = ScreenMargin, end = ScreenMargin, top = if (fonts.isEmpty()) FontTileGap * 2 else 0.dp, bottom = FontTileGap),
+                .padding(start = ScreenMargin, end = ScreenMargin, top = FontTileGap * 2, bottom = FontTileGap),
             verticalArrangement = Arrangement.spacedBy(FontTileGap),
         ) {
             // 行数固定：翻到不满的一页时面板高度不跳

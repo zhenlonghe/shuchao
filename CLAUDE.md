@@ -47,6 +47,10 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
 
 ## 用户后续决定（覆盖 SPEC）
 
+- **没有设置页**（用户 2026-12-30，下面提到「设置页 / 设置」的都以这条为准）：只给自己这台设备用，书固定在 `/sdcard/Books`、字体在 `/sdcard/Fonts`（`ui/Saf.kt` 的 `LIBRARY_FOLDER` / `FONTS_FOLDER`）。
+  搜索框右端从齿轮换成 `ic_stats`，直接进阅读统计；书库选择、「重新扫描」（下拉两次就是）、版本号都去掉了。
+  SAF 授权必须由人点一次（重装后），所以选择器直接停在这两个目录：书架空着时点「选择书库文件夹」，字体面板没授权时点「选择字体文件夹…」。
+  授权失效 / 写不进 `Marginalia.txt` 时，搜索框里写一句，点那句话重选（真机用假 URI 走过一遍）
 - 设置页**不提供**：音量键翻页、默认漫画方向、漫画对比度增强、整页刷新间隔——「这些按系统的来」。对应 DataStore 键已删除。
   M2–M4 涉及这几项时不要再做 app 内开关；具体行为（尤其 §7 黑帧刷新、§5.5 对比度增强是否还做）动手前先和用户确认
 
@@ -194,7 +198,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
   每次划线 / 改色 / 删除后 1.5s 内整份重写（内容没变不写；启动 3s 后才开始订阅，不和冷启动抢 IO）。格式：文件头说明 →
   按最近划线的书在前，一本一段（「《书名》」/ 作者 / 文件名，上下各一道 ═ 线）→ 每条「[yyyy-MM-dd HH:mm:ss] 【颜色】 章名」+ 摘录，空行分隔。
   章名来自 DB v4 的 `Highlight.chapterTitle`（`MIGRATION_3_4` 加列，划线时写入；之前的划线没有章名）。
-  写入要 SAF **写授权**：`setLibraryRoot` 现在拿 READ|WRITE；老安装只有读，写失败时设置页提示「点这里重新选择一次书库文件夹」（真机已走过一遍）
+  写入要 SAF **写授权**：`setLibraryRoot` 现在拿 READ|WRITE；老安装只有读，写失败时搜索框里提示重新选择（真机已走过一遍）
 - 坑：划线底色**必须和字分两层 Canvas**（`ChapterLayout.drawMarks` 在下、`draw` 在上）。同一个 Canvas 里先 drawRect 再画描边加粗的字，HWUI 画出的整页字会细一档（画笔设置没变，截图对比确认）
 - 点了颜色 / 删除时先按改好的样子画（`pendingEdit`），等库里回来再换真数据：否则墨水屏多刷一次没划线的页
 - 页眉页脚（用户 2026-12-06，取代 11-26 的小图标版）：左上章名、左下时间、右下全书「页/总页」，**无图标、无电量、无百分比**；离屏幕上下缘各留 10dp（`ChromeEdgeInset`，原来贴边）。12-06 起呼出工具条时露出系统状态栏看电量，**12-15 用户撤回**（状态栏出得慢、和工具条分两次刷），阅读页始终无状态栏，阅读中看不到电量。时间跟 TIME_TICK 每分钟刷新。
@@ -249,7 +253,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
   打点只在 `MainActivity.dispatchTouchEvent`（DOWN）/ `dispatchKeyEvent` 一处，三种模式都覆盖，不碰渲染器
 - `reader/ReadingClock.kt` 纯内存（单调时钟），停表时才写一次库；Room DB v6 `ReadingDay(bookId, day=epochDay, seconds)`（`MIGRATION_5_6`），同书同天累加；删书不删时长
 - 汇总 `data/ReadingStats.kt`（周期区间 / 每天 / 每本 / 热力档位，纯函数有单测），`ReaderApp.readingStats` 常驻、等书库加载完才查
-- **只在一个地方看**（用户定：工具条、长按菜单里的时长试过、撤了，太散）：设置 →「阅读统计」（`ui/StatsScreen.kt`）。
+- **只在一个地方看**（用户定：工具条、长按菜单里的时长试过、撤了，太散）：书架搜索框右端的图标 →「阅读统计」（`ui/StatsScreen.kt`）。
   顶栏「周 月 年」+「‹ 周期 ›」翻页：周 = 7 根柱；月 = 日历按深浅着色；年 = GitHub 式热力图 + 12 个月柱；下面是这段时间读过的书（按时长），
   点一本进 `BookStatsScreen`（累计 / 读过几天 / 最近 + 这本书的年热力图和月柱）。热力 4 档固定阈值 15 分 / 半小时 / 1 小时，
   灰阶 `HeatLevels`（InkTheme 里唯一的颜色例外，最浅 #AAA，#CCC 在彩膜上是白）
@@ -299,7 +303,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
   字体面板 = 字体方块 · 字号 · 粗细，**一层调完**（用户 2026-12-06 取消了二级字体列表）；版式面板 = 行距 · 左右 · 上下 · 信息 · 模式。`Panel` 只剩 `TYPE / LAYOUT`。
   **字体方块**（`FontGrid`，11-03 参考微信读书）：三列（48dp 高、8dp 间距、圆角 8dp、#999 细边，选中 2dp 黑边），每块**用该字体本身**写出字体名；
   **只列字体文件夹里的字体**（用户 2026-12-15：「系统字体」不占格子，只在没选 / 文件不在时兜底；`ReaderFont` 枚举已删，旧的 `fontFamily=SYSTEM` 读出来 = 没选；12-23 给中文书加过一块「系统字体」，当天又撤了）。
-  上方一行：左灰字标题「Font」（中西文书统一），右文件夹图标 `ic_folder` = 更换文件夹（用户 2026-12-23，原为「中文书字体 / 西文书字体」+「更换文件夹」文字）；文件夹没选时整块只有「选择字体文件夹…」。
+  方块上面没有标题行（用户 2026-12-30 去掉「Font」+ 文件夹图标）；**再点一次选中的 = 取消，退回系统字体**；文件夹没授权时整块只有「选择字体文件夹…」。
   **每次打开字体面板重读字体文件夹**（`refreshFonts`，列表没变不动，免得原版模式重建渲染器），新放的字体不用重开书。
   **中文书 / 西文书各一个字体**（`ReaderStyle.cjkFont`（沿用旧键 `customFont`）/ `latinFont`，`fontFor(cjkBook)`）：`isCjkBook` = dc:language 是中日韩，或书名里有汉字 / 假名（不少中文 EPUB 的 language 缺失或误标 en）；开书时定在 `ReaderHostViewModel.cjkBook`，原版模式同用。
   **字号也分中文书 / 西文书**（用户 2026-12-21）：`fontSizeStep`（沿用旧键，中文）/ `latinFontSizeStep`，`fontSizeStepFor(cjkBook)`；西文键没存过时沿用旧字号。

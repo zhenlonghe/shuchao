@@ -72,7 +72,7 @@ class ReaderApp : Application() {
     lateinit var reads: StateFlow<Map<String, ReadState>?>
         private set
 
-    /** 阅读时长汇总（设置里的统计页、书架长按菜单、导出文本）。和 [reads] 一样等书库加载完才开始查；只在停表时变。 */
+    /** 阅读时长汇总（统计页、导出文本）。和 [reads] 一样等书库加载完才开始查；只在停表时变。 */
     lateinit var readingStats: StateFlow<ReadingStats?>
         private set
 
@@ -122,7 +122,7 @@ class ReaderApp : Application() {
 
     private val exportRequests = MutableStateFlow(0)
 
-    /** 划线文件写不进书库根目录（旧版本只拿了读授权）：设置页提示重新选一次书库文件夹。 */
+    /** 划线文件写不进书库根目录（只拿到了读授权）：书架搜索框里提示重新选一次书库文件夹。 */
     val highlightExportBlocked = MutableStateFlow(false)
 
     /** 授权变了（重新选了书库文件夹）之后再导一次。 */
