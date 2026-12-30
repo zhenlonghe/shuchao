@@ -247,6 +247,8 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # 首次装正式
   换卷时新旧两个阅读页会短暂同时在，所以音量键（`takePageKeys / releasePageKeys`）、状态栏（`immersivePages`）、计时（`stop(of)`）都只收回自己的
 - **按主页键 = 系统 0.1 秒内强制停掉墨案**（logcat `zxh_clear`，系统的清理名单）。进度和时长赶得上写库（测过），1.5s 防抖的导出 / 备份赶不上，靠下次启动 3s 后补写。
   12-25 用户已把墨案移出名单：按主页键后进程还在，点图标直接回到正在读的那一页（真机测过）。重装系统 / 换设备后要重新设
+  **12-30 实测墨案又在名单里**（logcat `zxh_clear: blackList = [… "dev.zhenlong.reader"]`，按主页键后进程没了），原因未查明，已告知用户。
+  写真机脚本时注意：`am force-stop` 之后隔 2 秒再 `am start`。强停会让桌面回前台、触发同一次清理，立刻启动的话 5 次里有 3 次新进程被一起杀掉，不是 app 崩溃
 
 ### 阅读时长（用户 2026-12-09）
 - 规则（KOReader 式）：只在阅读页前台计（`ReaderScreen` 的 `LifecycleStartEffect`，熄屏 / 切后台 / 离开即停）；时长 = 相邻两次操作的间隔之和，每段封顶 5 分钟。
