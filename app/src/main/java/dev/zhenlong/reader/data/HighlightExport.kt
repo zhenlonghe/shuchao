@@ -13,6 +13,7 @@ import java.time.format.DateTimeFormatter
  *
  * 格式（[format]）：文件头一段说明；然后按「最近划线的书在前」一本一段，书名行以「《》」开头、下面是作者 / 文件名 / 阅读时长；
  * 每条划线是「[时间] 【颜色】章名」一行 + 摘录原文，条与条之间空一行，书内按划线时间排。
+ * 查过的词不混在划线里（用户 2026-12-30）：单列在这本书末尾，「【生词】N 个」下面一行一个，按查的先后，重复的只写一次。
  */
 object HighlightExport {
     /** 「页边批注」：旧时读书人写在书页空白处的笔记，正是划线摘录的老名字。 */
@@ -20,17 +21,25 @@ object HighlightExport {
     private const val LEGACY_FILE_NAME = "墨案划线.txt"   // 11-03 第一版用的名字：见到就改名接上
     private const val TAG = "HighlightExport"
 
-    /** 和 [dev.zhenlong.reader.reader.HighlightColors] 的序号一一对应；最后一个是查过的词（LOOKUP_MARK）。 */
-    val COLOR_NAMES = listOf("黄", "青", "紫", "绿", "查词")
+    /** 和 [dev.zhenlong.reader.reader.HighlightColors] 的序号一一对应。 */
+    val COLOR_NAMES = listOf("黄", "青", "紫", "绿")
 
     private val TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+    private val LINE_BREAKS = Regex("\\s*\\n\\s*")
     private const val RULE = "════════════════════════════════"
 
     fun format(highlights: List<Highlight>, books: Map<String, Book>, readSeconds: Map<String, Int> = emptyMap(), zone: ZoneId = ZoneId.systemDefault()): String = buildString {
         val byBook = highlights.groupBy { it.bookId }
             .entries.sortedByDescending { (_, list) -> list.maxOf { it.createdAt } }
+        val wordsOf = highlights.filter { it.isLookup }.groupBy { it.bookId }
+            .mapValues { (_, list) -> list.sortedBy { it.createdAt }.map { oneParagraph(it.text) }.distinctBy { it.lowercase() } }
+        val counts = listOfNotNull(
+            "${byBook.size} 本书",
+            "${highlights.count { !it.isLookup }} 条划线",
+            wordsOf.values.sumOf { it.size }.takeIf { it > 0 }?.let { "$it 个生词" },
+        ).joinToString("、")
         appendLine("墨案 · 划线摘录")
-        appendLine("共 ${byBook.size} 本书、${highlights.size} 条。由墨案自动生成：每次划线、改色、删除后整份重写，在这里修改不会同步回书里。")
+        appendLine("共 $counts。由墨案自动生成：每次划线、改色、删除后整份重写，在这里修改不会同步回书里。")
         for ((bookId, list) in byBook) {
             val book = books[bookId]
             appendLine()
@@ -40,16 +49,23 @@ object HighlightExport {
             appendLine("文件：${book?.fileName ?: bookId}")
             readSeconds[bookId]?.takeIf { it > 0 }?.let { appendLine("阅读时长：${formatDuration(it)}") }
             appendLine(RULE)
-            for (h in list.sortedBy { it.createdAt }) {
+            for (h in list.filterNot { it.isLookup }.sortedBy { it.createdAt }) {
                 appendLine()
                 val time = TIME.format(Instant.ofEpochMilli(h.createdAt).atZone(zone))
                 val color = COLOR_NAMES.getOrElse(h.color) { "黄" }
                 appendLine(listOfNotNull("[$time]", "【$color】", h.chapterTitle?.takeIf { it.isNotBlank() }).joinToString(" "))
                 // 摘录里的空行压成单个换行：空行只用来分隔条目
-                appendLine(h.text.replace(Regex("\\s*\\n\\s*"), "\n").trim())
+                appendLine(h.text.replace(LINE_BREAKS, "\n").trim())
+            }
+            wordsOf[bookId]?.let { words ->
+                appendLine()
+                appendLine("【生词】${words.size} 个")
+                words.forEach(::appendLine)
             }
         }
     }
+
+    private fun oneParagraph(text: String) = text.replace(LINE_BREAKS, " ").trim()
 
     /**
      * 写进书库根目录（SAF 树，要有写入授权）。内容和上次写的一样就不写。

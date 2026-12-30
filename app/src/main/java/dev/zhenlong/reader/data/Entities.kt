@@ -99,3 +99,11 @@ data class ReadingDay(
     val day: Long,                    // LocalDate.toEpochDay()，本地日期
     val seconds: Int,
 )
+
+/**
+ * 查过的词（用户 2026-12-23）：和划线存在同一张表里，[Highlight.color] 用这个序号，画成字下一道波浪线、点一下重看释义。
+ * 目录页和导出文本里都和划线分开列（用户 2026-12-30）。
+ */
+const val LOOKUP_MARK = 4
+
+val Highlight.isLookup: Boolean get() = color == LOOKUP_MARK

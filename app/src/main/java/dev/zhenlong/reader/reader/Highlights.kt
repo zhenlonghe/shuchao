@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import dev.zhenlong.reader.R
 import dev.zhenlong.reader.data.Highlight
+import dev.zhenlong.reader.data.LOOKUP_MARK
 import dev.zhenlong.reader.reader.text.Caret
 import dev.zhenlong.reader.reader.text.ChapterLayout
 import dev.zhenlong.reader.ui.BarIcon
@@ -41,14 +42,8 @@ internal val HighlightColors = intArrayOf(
     0xFF86C24F.toInt(),   // 绿
 )
 
-/**
- * 查过的词（用户 2026-12-23）：和划线存在同一张表里，颜色序号用这个，画成字下一道波浪线、点一下重看释义。
- * 淡橙，和四种划线色都分得开；线细，彩膜上比色块更淡，所以帧缓冲里的颜色也取得比观感浓。
- */
-internal const val LOOKUP_MARK = 4
+/** 查过的词（[LOOKUP_MARK]）的波浪线：淡橙，和四种划线色都分得开；线细，彩膜上比色块更淡，所以帧缓冲里的颜色也取得比观感浓。 */
 private const val LOOKUP_COLOR = 0xFFF09A56.toInt()
-
-internal val Highlight.isLookup get() = color == LOOKUP_MARK
 
 internal fun highlightColor(index: Int) = if (index == LOOKUP_MARK) LOOKUP_COLOR else HighlightColors[index.coerceIn(0, HighlightColors.size - 1)]
 

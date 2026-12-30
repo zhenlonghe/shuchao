@@ -47,6 +47,8 @@ import dev.zhenlong.reader.MainActivity
 import dev.zhenlong.reader.ReaderApp
 import dev.zhenlong.reader.data.BookKind
 import dev.zhenlong.reader.data.Highlight
+import dev.zhenlong.reader.data.LOOKUP_MARK
+import dev.zhenlong.reader.data.isLookup
 import dev.zhenlong.reader.dict.Lookup
 import dev.zhenlong.reader.reader.text.Caret
 import dev.zhenlong.reader.reader.text.LinkSpan

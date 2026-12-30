@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalDensity
 import dev.zhenlong.reader.R
 import dev.zhenlong.reader.data.Highlight
+import dev.zhenlong.reader.data.isLookup
 import dev.zhenlong.reader.ui.InkType
 import dev.zhenlong.reader.ui.SecondaryInk
 import dev.zhenlong.reader.ui.TitleBar
@@ -71,12 +72,14 @@ private val Indent = 20.dp
 private val SeekBarHeight = 56.dp
 private val SeekThumbRadius = 9.dp
 
-/** 划线列表里的一条：[chapter] 是阅读顺序里的章节序号（排序、跳转用）。 */
+private enum class TocTab { TOC, EXCERPTS, WORDS }
+
+/** 划线 / 生词列表里的一条：[chapter] 是阅读顺序里的章节序号（排序、跳转用）。 */
 internal class HighlightEntry(val highlight: Highlight, val chapter: Int, val chapterTitle: String?)
 
 /**
  * 目录：纯文本、缩进表示层级、整屏分页。[highlights] 不为 null 时（原生文字模式）顶上多一个「划线」页签，
- * 按书中顺序列出摘录，点了跳过去。[current] 是当前读到的那一项（[currentTocIndex]）：打开时翻到它所在的那一屏，字加粗。
+ * 按书中顺序列出摘录，点了跳过去；书里有查过的词时再多一个「生词」（用户 2026-12-30：混在一起会把划线淹没）。[current] 是当前读到的那一项（[currentTocIndex]）：打开时翻到它所在的那一屏，字加粗。
  * [startPages]：每一项的起始页码（[tocStartPages]），淡写在行尾。
  * 目录页签底下是全书进度条（[progress] 不为 null 时）：拖到第几页、松手跳过去——没有目录的书（《老人与海》）靠它快速翻。
  */
@@ -92,21 +95,26 @@ internal fun TocScreen(
     progress: PageInfo? = null,
     onSeek: (Int) -> Unit = {},
 ) {
-    var showHighlights by rememberSaveable { mutableStateOf(false) }
+    var chosenTab by rememberSaveable { mutableStateOf(TocTab.TOC) }
+    val (words, excerpts) = remember(highlights) { highlights.orEmpty().partition { it.highlight.isLookup } }
+    val tab = if (highlights == null || (chosenTab == TocTab.WORDS && words.isEmpty())) TocTab.TOC else chosenTab
     Column(Modifier.fillMaxSize().background(Color.White)) {
         TitleBar(if (highlights == null) "目录" else null, onBack) {
             if (highlights != null) {
-                // 「目录」左边不留内边距，和其他页的标题对齐。两个页签，当前的加下划线（和工具条的模式切换一个说法）
-                Tab("目录", !showHighlights, startPadding = 0.dp) { showHighlights = false }
-                Tab("划线", showHighlights) { showHighlights = true }
+                // 「目录」左边不留内边距，和其他页的标题对齐。几个页签，当前的加下划线（和工具条的模式切换一个说法）
+                Tab("目录", tab == TocTab.TOC, startPadding = 0.dp) { chosenTab = TocTab.TOC }
+                Tab("划线", tab == TocTab.EXCERPTS) { chosenTab = TocTab.EXCERPTS }
+                if (words.isNotEmpty()) Tab("生词", tab == TocTab.WORDS) { chosenTab = TocTab.WORDS }
             }
         }
-        if (highlights != null && showHighlights) {
-            HighlightList(highlights, onPickHighlight)
-            return@Column
+        when (tab) {
+            TocTab.TOC -> {
+                Box(Modifier.weight(1f)) { TocList(entries, current, startPages, onPick) }
+                if (progress != null && progress.pages > 1) PageSeekBar(progress, onSeek)
+            }
+            TocTab.EXCERPTS -> HighlightList(excerpts, onPickHighlight)
+            TocTab.WORDS -> WordList(words, onPickHighlight)
         }
-        Box(Modifier.weight(1f)) { TocList(entries, current, startPages, onPick) }
-        if (progress != null && progress.pages > 1) PageSeekBar(progress, onSeek)
     }
 }
 
@@ -239,6 +247,27 @@ private fun HighlightList(items: List<HighlightEntry>, onPick: (HighlightEntry) 
                         color = SecondaryInk, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+        }
+    }
+}
+
+/** 生词：一词一行，和目录同样的行高字号，行尾淡写章名；按书中顺序，点了跳到查它的地方。 */
+@Composable
+private fun WordList(items: List<HighlightEntry>, onPick: (HighlightEntry) -> Unit) {
+    PagedList(items.size, RowHeight) { i, height ->
+        val item = items[i]
+        Box(
+            Modifier.fillMaxWidth().height(height).clickable { onPick(item) }.padding(horizontal = ScreenMargin),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Row {
+                Text(item.highlight.text.replace('\n', ' '), Modifier.alignByBaseline(), fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    item.chapterTitle.orEmpty(),
+                    Modifier.weight(1f).alignByBaseline().padding(start = 16.dp),
+                    fontSize = InkType.Caption, color = SecondaryInk, textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
