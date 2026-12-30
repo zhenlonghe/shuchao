@@ -8,6 +8,7 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -19,6 +20,8 @@ import dev.zhenlong.reader.ui.InkTheme
 import dev.zhenlong.reader.ui.BookStatsScreen
 import dev.zhenlong.reader.ui.StatsScreen
 import dev.zhenlong.reader.ui.ShelfScreen
+import dev.zhenlong.reader.ui.preloadFirstStats
+import kotlinx.coroutines.launch
 
 /** FragmentActivity：Readium 的 EPUB 渲染器是个 Fragment。 */
 class MainActivity : FragmentActivity() {
@@ -61,7 +64,13 @@ class MainActivity : FragmentActivity() {
                     composable("shelf") {
                         ShelfScreen(
                             onOpenBook = { nav.navigate("reader/${it.id}") },
-                            onOpenStats = { nav.navigate("stats") },
+                            // 先把第一屏的小封面读进内存再切过去，不会先空着再补图；等的时候连点两下也只开一页
+                            onOpenStats = {
+                                lifecycleScope.launch {
+                                    preloadFirstStats(application as ReaderApp)
+                                    nav.navigate("stats") { launchSingleTop = true }
+                                }
+                            },
                         )
                     }
                     composable("stats") { StatsScreen(onBack = { nav.popBackStack() }, onOpenBook = { nav.navigate("stats/$it") }) }

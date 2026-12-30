@@ -100,7 +100,7 @@ interface LibraryDao {
     @Query("INSERT INTO ReadingDay (bookId, day, seconds) VALUES (:bookId, :day, :seconds) ON CONFLICT(bookId, day) DO UPDATE SET seconds = seconds + excluded.seconds")
     suspend fun addReading(bookId: String, day: Long, seconds: Int)
 
-    /** 全部阅读时长记录（一本书一天一行）：设置里的统计页、书架长按菜单、导出文本都从它算。只在停表时变。 */
+    /** 全部阅读时长记录（一本书一天一行）：统计页、导出文本都从它算。只在停表时变。 */
     @Query("SELECT * FROM ReadingDay")
     fun observeReadingDays(): Flow<List<ReadingDay>>
 
@@ -215,6 +215,10 @@ interface LibraryDao {
     /** 全部划线：导出到书库根目录的文本文件用（[dev.zhenlong.reader.data.HighlightExport]）。只订阅这一张表，翻页写进度不会触发。 */
     @Query("SELECT * FROM Highlight ORDER BY createdAt")
     fun observeAllHighlights(): Flow<List<Highlight>>
+
+    /** 统计页数划线条数用：只取时间和颜色两列。 */
+    @Query("SELECT createdAt, color FROM Highlight")
+    fun observeNoteMarks(): Flow<List<NoteMark>>
 
     @Query("SELECT * FROM Book WHERE id IN (:ids)")
     suspend fun booksByIds(ids: List<String>): List<Book>

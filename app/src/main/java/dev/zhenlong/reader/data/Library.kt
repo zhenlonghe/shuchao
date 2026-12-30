@@ -70,6 +70,7 @@ class Library(books: List<Book>, series: List<Series>, marks: List<ShelfMark> = 
     val bySeries: Map<String, List<ShelfItem>>
     val seriesNames: Map<String, String> = series.associate { it.id to it.name }
     val all: List<Book>
+    val byId: Map<String, Book> by lazy { all.associateBy { it.id } }
     /** 读过的书。阅读时这份快照不更新，回书架后以 ReaderApp.reads 为准。 */
     val reads: Map<String, ReadState> = books.mapNotNull { b ->
         b.lastOpenedAt?.let { ReadState(b.id, b.seriesId, it, b.progress) }

@@ -17,10 +17,12 @@ import dev.zhenlong.reader.data.arrangeByRecent
 import dev.zhenlong.reader.data.Settings
 import dev.zhenlong.reader.dict.Dictionaries
 import coil.imageLoader
+import coil.request.ImageRequest
 import dev.zhenlong.reader.scan.LibraryScanner
 import dev.zhenlong.reader.scan.ScanState
 import dev.zhenlong.reader.ui.SHELF_PAGE_ITEMS
 import dev.zhenlong.reader.ui.coverRequest
+import dev.zhenlong.reader.ui.statsCoverRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -72,7 +74,7 @@ class ReaderApp : Application() {
     lateinit var reads: StateFlow<Map<String, ReadState>?>
         private set
 
-    /** 阅读时长汇总（统计页、导出文本）。和 [reads] 一样等书库加载完才开始查；只在停表时变。 */
+    /** 阅读时长汇总（统计页、导出文本）。和 [reads] 一样等书库加载完才开始查；只在停表、划线时变。 */
     lateinit var readingStats: StateFlow<ReadingStats?>
         private set
 
@@ -105,9 +107,8 @@ class ReaderApp : Application() {
             .stateIn(appScope, SharingStarted.Eagerly, null)
         readingStats = flow {
             library.first { it != null }
-            emitAll(db.dao().observeReadingDays())
+            emitAll(combine(db.dao().observeReadingDays(), db.dao().observeNoteMarks()) { days, notes -> ReadingStats(days, notes) })
         }
-            .map { ReadingStats(it) }
             .flowOn(Dispatchers.Default)
             .stateIn(appScope, SharingStarted.Eagerly, null)
         settings = prefs.settings.flowOn(Dispatchers.IO).stateIn(appScope, SharingStarted.Eagerly, null)
@@ -174,8 +175,16 @@ class ReaderApp : Application() {
     suspend fun preloadSeries(id: String) =
         preloadCovers(library.value?.bySeries?.get(id).orEmpty().take(SHELF_PAGE_ITEMS).mapNotNull { it.coverPath })
 
-    private suspend fun preloadCovers(paths: List<String>) = coroutineScope {
-        paths.map { path -> async { imageLoader.execute(coverRequest(this@ReaderApp, path)) } }.awaitAll()
+    /** 统计页要列的书的小封面：先读进内存再切过去，一次刷完。 */
+    suspend fun preloadStatsCovers(bookIds: Collection<String>) {
+        val books = library.value?.byId ?: return
+        preload(bookIds.mapNotNull { books[it]?.coverPath }.map { statsCoverRequest(this, it) })
+    }
+
+    private suspend fun preloadCovers(paths: List<String>) = preload(paths.map { coverRequest(this, it) })
+
+    private suspend fun preload(requests: List<ImageRequest>) = coroutineScope {
+        requests.map { async { imageLoader.execute(it) } }.awaitAll()
     }
 
     /** 需要比页面活得久的写操作（保存进度）。 */

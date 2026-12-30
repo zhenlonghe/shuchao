@@ -31,17 +31,22 @@ import androidx.compose.material3.Text
 import dev.zhenlong.reader.R
 
 /**
- * 全 app 只有黑、白和这两档灰（16 级灰下都分得清）：
+ * 除了阅读统计页，全 app 只有黑、白和这两档灰（16 级灰下都分得清）：
  * [SecondaryInk] 说明 / 标签文字，让位给正文和封面；[EdgeGray] 描边、细轨、分隔线——比黑轻、比 #CCC 看得见（彩膜上浅灰就是白）。
  */
 internal val SecondaryInk = Color(0xFF5A5A5A)
 internal val EdgeGray = Color(0xFF999999)
 
 /**
- * 阅读统计热力图的 1–4 档（0 档 = 白底 + [EdgeGray] 细边）。全 app 唯一的例外：深浅本身就是信息。
- * 最浅一档也要比 #CCC 深，彩膜上 #CCC 就是白。
+ * 阅读统计是全 app 唯一用颜色说话的页面（用户 2026-12-30：彩墨屏不用那么单调），一个蓝色说时长、一个橙色点出最久的那根：
+ * [HeatLevels] 热力图 1–4 档（0 档 = 白底 + [EdgeGray] 细边），同一个蓝由浅到深；最浅一档对白底也有 2:1，再浅彩膜上就是白。
+ * 彩膜会把颜色压淡一半左右，所以都取得比想要的观感浓。
  */
-internal val HeatLevels = listOf(Color.White, Color(0xFFAAAAAA), Color(0xFF777777), Color(0xFF444444), Color.Black)
+internal val StatsBlue = Color(0xFF1F85DE)
+internal val StatsOrange = Color(0xFFF08A24)
+/** 书单里垫在字下面的横条：要压得住黑字，又不能淡到看不见。 */
+internal val StatsTint = Color(0xFFB5DAF7)
+internal val HeatLevels = listOf(Color.White, Color(0xFF82BCEB), Color(0xFF4A9FE0), Color(0xFF1F78C8), Color(0xFF0B4585))
 
 /** 书架上置顶的书签带（用户 2026-12-28）：书架上除封面外唯一的彩色。 */
 internal val RibbonRed = Color(0xFFA8321F)
@@ -61,10 +66,12 @@ private val InkColors = lightColorScheme(
 )
 
 /**
- * 字号阶梯：页面标题 18 · 书名 / 正文 16 · 控件 15 · 说明 13 · 小字 12 · 页眉页脚 11。
+ * 字号阶梯：统计大数 34 / 中数 22 · 页面标题 18 · 书名 / 正文 16 · 控件 15 · 说明 13 · 小字 12 · 页眉页脚 11。
  * 目录项 17sp 是用户 2026-11-03 单独定的，不进阶梯。
  */
 internal object InkType {
+    val Hero = 34.sp
+    val Figure = 22.sp
     val Title = 18.sp
     val Body = 16.sp
     val Control = 15.sp
