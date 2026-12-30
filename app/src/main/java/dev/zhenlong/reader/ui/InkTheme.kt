@@ -48,8 +48,19 @@ internal val StatsOrange = Color(0xFFF08A24)
 internal val StatsTint = Color(0xFFB5DAF7)
 internal val HeatLevels = listOf(Color.White, Color(0xFF82BCEB), Color(0xFF4A9FE0), Color(0xFF1F78C8), Color(0xFF0B4585))
 
-/** 书架上置顶的书签带（用户 2026-12-28）：书架上除封面外唯一的彩色。 */
+/** 书签红：书架上置顶的书签带（用户 2026-12-28），和「现在在第几屏」的圆点。[RibbonFold] = 带子搭过板沿的折痕。 */
 internal val RibbonRed = Color(0xFFA8321F)
+internal val RibbonFold = Color(0xFF6E1F13)
+
+/**
+ * 搁板的木色（2026-12-30）：台面、板沿、板底的深边、书投在台面上的影子，四块平涂。
+ * 系统上屏会压一条 γ1.42，这里的值是按压完正好落在面板 16 级灰阶上反推的（台面 → #DDBB88、板沿 → #AA7744），
+ * 不靠抖动凑颜色，大块平涂才干净。
+ */
+internal val WoodTop = Color(0xFFE7CDA4)
+internal val WoodFront = Color(0xFFC09565)
+internal val WoodEdge = Color(0xFF76523E)
+internal val WoodShade = Color(0xFFC0A075)
 
 private val InkColors = lightColorScheme(
     primary = Color.Black,

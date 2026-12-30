@@ -1,6 +1,7 @@
 package dev.zhenlong.reader.ui
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.util.DisplayMetrics
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
@@ -99,10 +100,11 @@ internal val ScreenMargin = 24.dp
 // 书宽占一列（板宽 / 3）的比例：三行的高度把书宽限在这么大，多出来的宽度全进列间，书两两之间约半本书宽
 private const val COVER_OF_COLUMN = 0.64f
 private val MinCoverWidth = 80.dp     // 键盘弹出等矮窗口下，宁可少放一行也不把封面压到看不清
-// 搁板（用户 2026-12-26，参考实体书架）：和搜索框同宽，露一点台面、一道板沿，书立在台面中间。画法见 [board]
-private val BoardBehind = 3.dp         // 台面在书脚后面露出的进深（被书挡住）
-private val BoardFront = 2.dp          // 台面在书脚前面的进深
-private val BoardLip = 3.dp            // 板沿的厚度
+// 搁板（用户 2026-12-26，参考实体书架；2026-12-30 上木色）：和搜索框同宽，露一点台面、一道板沿，书立在台面中间。画法见 [board]
+private val BoardBehind = 4.dp         // 台面在书脚后面露出的进深（被书挡住）
+private val BoardFront = 3.dp          // 台面在书脚前面的进深
+private val BoardLip = 6.dp            // 板沿的厚度：彩色至少要 3–4dp 宽才成色块，也才像一块托得住书的板
+private val ShadeWidth = 5.dp          // 书投在右边台面上的影子
 private val BoardTaper = 5.dp          // 台面后缘两端各收进这么多：近大远小
 private val BoardHeight = BoardFront + BoardLip   // 书脚以下占的高度
 // 书的厚度（用户 2026-12-26）：封面左缘一道书脊压痕，右边露出书口的几层页边。画法见 [bookBody]
@@ -114,8 +116,8 @@ private const val MAX_BEHIND = 2       // 最多露两卷；只有两卷的套�
 private val VolumeShift = 4.dp
 private val VolumeDrop = 4.dp
 // 置顶的书签带：从书脚垂下，长度从书脚算起（含搁板）。画法见 [ribbon]
-private val RibbonWidth = 7.dp
-private val RibbonLength = 18.dp
+private val RibbonWidth = 8.dp
+private val RibbonLength = 23.dp
 private val RibbonNotch = 3.dp
 private val RibbonEnd = 16.dp          // 离封面右缘
 private val BoardToTitle = 8.dp        // 只有套内 / 搜索写书名；主书架板下什么都没有（用户 2026-12-26：只看封面，书名和进度都不要）
@@ -562,9 +564,10 @@ private fun Cell(item: ShelfItem, pinned: Boolean, showTitle: Boolean, progress:
                 }
             }
         }
-        // 搁板由整行一起画，这里只在书脚下压一道接触线：浅色封面也站得住
+        // 搁板由整行一起画，这里只画书和板的接触：书脚下一道深线，浅色封面也站得住；右边台面上一块影子
+        val volumes = if (item is ShelfItem.Set) (item.count - 1).coerceIn(0, MAX_BEHIND) else 0
         Canvas(Modifier.fillMaxWidth().height(BoardHeight)) {
-            drawRect(SecondaryInk, size = Size(size.width, 1f))
+            contact(volumes)
             if (pinned) ribbon()
         }
         // 中间省略：同一套的书名前缀相同、区别在末尾（「… - 卷01」），尾部省略会让一整屏看起来一模一样
@@ -587,9 +590,9 @@ private fun Cell(item: ShelfItem, pinned: Boolean, showTitle: Boolean, progress:
  * [behind] > 0 = 一套：后面再露出这么多卷（[volumesBehind]）。
  */
 @Composable
-private fun Modifier.bookBody(behind: Int): Modifier = this
+private fun Modifier.bookBody(behind: Int, shell: Color = EdgeGray): Modifier = this
     .drawBehind {
-        volumesBehind(behind)
+        volumesBehind(behind, shell)
         val pitch = PageEdgePitch.roundToPx().toFloat()
         val depth = pitch * PAGE_EDGES
         val top = CoverCorner.toPx() * 0.6f   // 从封面圆角收完的地方开始
@@ -619,9 +622,9 @@ private fun Modifier.bookBody(behind: Int): Modifier = this
     }
 
 /**
- * 一行的搁板，书脚在 [top]：白色台面（后缘略窄的梯形，只勾 1px 细线）+ 一道实灰板沿，板沿底边 1px 深线收口。
- * 立体感全靠这几笔平涂，不用阴影和渐变——彩膜上会抖成脏点。横线都取整到像素，不发虚。
- * 试过：整条涂灰（又重又像滚动条）、上下两道线的空心板（像双划线，没有进深）、把进度涂在板沿上（一排黑块，杂乱）。
+ * 一行的搁板，书脚在 [top]：浅木色台面（后缘略窄的梯形）+ 深一档的板沿，板沿底边 1px 深线收口。
+ * 立体感全靠这几块平涂，不用模糊的阴影和渐变——彩膜上会抖成脏点。横线都取整到像素，不发虚。
+ * 试过：只勾线、板沿一道细灰（2026-12-26，像线框图，和彩色封面不在一个世界里）、整条涂灰（又重又像滚动条）、上下两道线的空心板（像双划线，没有进深）、把进度涂在板沿上（一排黑块，杂乱）。
  */
 private fun Modifier.board(top: Dp): Modifier = drawBehind {
     val base = top.roundToPx()
@@ -629,16 +632,33 @@ private fun Modifier.board(top: Dp): Modifier = drawBehind {
     val bottom = (base + BoardHeight.roundToPx()).toFloat()
     val lip = bottom - BoardLip.roundToPx()
     val taper = BoardTaper.roundToPx().toFloat()
-    drawRect(EdgeGray, Offset(taper, back), Size(size.width - taper * 2, 1f))
-    drawLine(EdgeGray, Offset(taper, back + 0.5f), Offset(0.5f, lip), strokeWidth = 1f)
-    drawLine(EdgeGray, Offset(size.width - taper, back + 0.5f), Offset(size.width - 0.5f, lip), strokeWidth = 1f)
-    drawRect(EdgeGray, Offset(0f, lip), Size(size.width, bottom - lip))
-    drawRect(SecondaryInk, Offset(0f, bottom - 1f), Size(size.width, 1f))
+    drawPath(
+        Path().apply { moveTo(taper, back); lineTo(size.width - taper, back); lineTo(size.width, lip); lineTo(0f, lip); close() },
+        WoodTop,
+    )
+    drawRect(WoodFront, Offset(0f, lip), Size(size.width, bottom - lip))
+    drawRect(WoodEdge, Offset(0f, bottom - 1f), Size(size.width, 1f))
+}
+
+/**
+ * 书立在板上的两笔（原点 = 书脚左端）：脚下一道深线，连书口一起；右边台面上一块斜的影子，光从左上来，和书口同一个方向。
+ * [volumes] = 后面还露着几卷，影子从最右那一卷起。
+ */
+private fun DrawScope.contact(volumes: Int) {
+    val right = size.width + PageEdgePitch.roundToPx() * PAGE_EDGES + VolumeShift.roundToPx() * volumes
+    val back = -(BoardBehind.roundToPx() - 1.dp.roundToPx() * volumes).toFloat()
+    val shade = ShadeWidth.toPx()
+    val front = BoardFront.roundToPx() * 0.6f
+    drawPath(
+        Path().apply { moveTo(right, back); lineTo(right + shade * 0.6f, back); lineTo(right + shade, front); lineTo(0f, front); lineTo(0f, 0f); lineTo(right, 0f); close() },
+        WoodShade,
+    )
+    drawRect(WoodEdge, size = Size(size.width + PageEdgePitch.roundToPx() * PAGE_EDGES, 1f))
 }
 
 /**
  * 置顶标记（用户 2026-12-28，取代封面左上角的图钉角标）：一条书签带从书脚垂下来，搭过搁板边沿，尾端剪成燕尾。
- * 画在行间的留白里（超出这块画布的高度），不挡封面，深浅封面上都一样清楚。
+ * 画在行间的留白里（超出这块画布的高度），不挡封面，深浅封面上都一样清楚。台面转到板沿的地方压一道折痕，才像搭过去、不像贴上去。
  */
 private fun DrawScope.ribbon() {
     val width = RibbonWidth.roundToPx().toFloat()
@@ -652,13 +672,14 @@ private fun DrawScope.ribbon() {
         },
         RibbonRed,
     )
+    drawRect(RibbonFold, Offset(left, BoardFront.roundToPx() - 1f), Size(width, 2f))
 }
 
 /**
- * 一套里排在第一卷后面的 [count] 卷：每卷只露右边一条书壳——实灰、1px 深边、右上小圆角，逐卷往右错、矮一截，书脚略高（近大远小，仍落在台面上）。
- * 试过：每卷都画成白页边（只像一本更厚的书）、白书壳（线条发虚，远看分不出是一套）。
+ * 一套里排在第一卷后面的 [count] 卷：每卷只露右边一条书壳——[color]（第一卷书口那一侧的颜色，见 [shellColor]）、1px 深边、右上小圆角，逐卷往右错、矮一截，书脚略高（近大远小，仍落在台面上）。
+ * 试过：每卷都画成白页边（只像一本更厚的书）、白书壳（线条发虚，远看分不出是一套）、一律实灰（像封面的阴影，不像书）。
  */
-private fun DrawScope.volumesBehind(count: Int) {
+private fun DrawScope.volumesBehind(count: Int, color: Color) {
     val pages = (PageEdgePitch.roundToPx() * PAGE_EDGES).toFloat()   // 第一卷自己的书口
     val left = size.width / 2                                        // 左半边反正被封面挡住
     val corner = CornerRadius(CoverCorner.toPx())
@@ -666,11 +687,11 @@ private fun DrawScope.volumesBehind(count: Int) {
         val right = size.width + pages + VolumeShift.roundToPx() * v
         val top = (VolumeDrop.roundToPx() * v).toFloat()
         val bottom = size.height - 1.dp.roundToPx() * v
-        fun shell(inset: Float) = Path().apply {
+        fun outline(inset: Float) = Path().apply {
             addRoundRect(RoundRect(Rect(left, top + inset, right - inset, bottom - inset), topRight = corner))
         }
-        drawPath(shell(0f), SecondaryInk)
-        drawPath(shell(1f), EdgeGray)
+        drawPath(outline(0f), SecondaryInk)
+        drawPath(outline(1f), color)
     }
 }
 
@@ -684,14 +705,50 @@ private fun DrawScope.volumesBehind(count: Int) {
 private fun Cover(path: String, behind: Int, modifier: Modifier) {
     val painter = rememberAsyncImagePainter(coverRequest(LocalContext.current, path))
     val loaded = painter.intrinsicSize.isSpecified
+    val shell = if (behind > 0 && loaded) shellColor(path) else EdgeGray
     Image(
         painter = painter,
         contentDescription = null,
         // 没加载好时 Image 会撑满整格，描边就成了一个空框
-        modifier = if (loaded) modifier.bookBody(behind) else modifier,
+        modifier = if (loaded) modifier.bookBody(behind, shell) else modifier,
         contentScale = ContentScale.Fit,
     )
 }
+
+/** 算过的书壳颜色（封面路径 → 颜色）：翻屏、返回时不重算。只在主线程碰。 */
+private val shellColors = HashMap<String, Color>()
+
+/**
+ * 一套后面几卷的书壳颜色 = 封面靠书口那一条的平均色，压暗一点：同一套书的装帧本来就是一个颜色。
+ * 太浅的压到 [SHELL_MAX_LUMA]，不然和白色的书口分不开。
+ */
+private fun shellColor(path: String): Color = shellColors.getOrPut(path) {
+    // 另外按 1/4 解一小张来量：Coil 手里那张是硬件位图，读像素要从显卡拷回来，冷启动会慢几十毫秒
+    val small = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = 4 }) ?: return EdgeGray
+    val strip = (small.width / 12).coerceAtLeast(1)
+    val px = IntArray(strip * small.height)
+    small.getPixels(px, 0, strip, small.width - strip, 0, strip, small.height)
+    Color(shellColorOf(px))
+}
+
+internal fun shellColorOf(pixels: IntArray): Int {
+    var r = 0L
+    var g = 0L
+    var b = 0L
+    for (p in pixels) {
+        r += p shr 16 and 0xFF
+        g += p shr 8 and 0xFF
+        b += p and 0xFF
+    }
+    val n = pixels.size.coerceAtLeast(1)
+    val luma = (r * 0.213 + g * 0.715 + b * 0.072) / n
+    val scale = minOf(SHELL_DARKEN, if (luma > 0) SHELL_MAX_LUMA / luma else 1.0)
+    fun channel(sum: Long) = (sum * scale / n).roundToInt().coerceIn(0, 255)
+    return (0xFF shl 24) or (channel(r) shl 16) or (channel(g) shl 8) or channel(b)
+}
+
+private const val SHELL_DARKEN = 0.85
+private const val SHELL_MAX_LUMA = 165.0
 
 /** 缩略图本身就是展示像素，按原尺寸解码（不缩放），缓存 key 才能和预取的请求对上。 */
 internal fun coverRequest(context: Context, path: String): ImageRequest =

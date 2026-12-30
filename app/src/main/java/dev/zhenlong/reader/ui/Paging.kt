@@ -85,7 +85,7 @@ internal fun PageScrollbar(page: Int, pageCount: Int, modifier: Modifier, onTurn
 }
 
 /**
- * 书架底部的页码圆点（用户 2026-12-28，取代右边的滚动提示条）：实心 = 当前屏，空心 = 其它。
+ * 书架底部的页码圆点（用户 2026-12-28，取代右边的滚动提示条）：书签红的实心点 = 当前屏，略大一圈；空心灰圈 = 其它（细线不上色，彩色只有 150ppi）。
  * 点左半条上一屏、右半条下一屏。屏数多到排不下时间距和圆点一起缩小，始终一行放完。
  */
 @Composable
@@ -104,7 +104,7 @@ internal fun PageDots(page: Int, pageCount: Int, modifier: Modifier, onTurn: (In
         val first = center.x - pitch * (pageCount - 1) / 2
         for (i in 0 until pageCount) {
             val at = Offset(first + pitch * i, center.y)
-            if (i == page) drawCircle(Color.Black, radius, at)
+            if (i == page) drawCircle(RibbonRed, radius * CurrentDotScale, at)
             else drawCircle(SecondaryInk, radius - stroke / 2, at, style = Stroke(stroke))
         }
     }
@@ -113,5 +113,6 @@ internal fun PageDots(page: Int, pageCount: Int, modifier: Modifier, onTurn: (In
 private val DotSize = 7.dp
 private val DotPitch = 16.dp
 private val DotStroke = 0.8.dp
+private const val CurrentDotScale = 1.25f
 private val ScrollThumbWidth = 2.dp   // 2026-12-09 从 3dp 减重：3dp 黑条是书架上最重的一笔，比封面还抢眼
 private val ScrollThumbMin = 24.dp
