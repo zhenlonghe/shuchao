@@ -1,4 +1,4 @@
-<!-- 阅读统计（书架搜索框右端）：三根单线柱子。20dp 下空心柱会糊成一团，所以只用线；描边 2 才和放大镜一样重 -->
+<!-- 阅读统计（书架搜索框右端）：三根单线柱子。20dp 下空心柱会糊成一团，所以只用线。描边 1.35：这里按 20dp 显示，放大镜是 1.5 描边按 18dp 显示，上屏同为 1.125dp（≈ 2px） -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
@@ -7,7 +7,7 @@
     <path
         android:fillColor="#00000000"
         android:strokeColor="#000000"
-        android:strokeWidth="2"
+        android:strokeWidth="1.35"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
         android:pathData="M5,20V13 M12,20V4 M19,20V9" />
