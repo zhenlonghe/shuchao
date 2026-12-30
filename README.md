@@ -38,8 +38,6 @@
 
 ## 安装
 
-<img src="design/moan-icon.svg" width="56" align="right" alt="墨案图标" />
-
 前往 [Releases](../../releases) 下载最新的 `app-release.apk`，用 `adb install` 推送或通过设备自带的文件管理器安装即可。
 
 要求 **Android 11（API 30）** 及以上系统。日常开发与阅读均在 **墨案 Pantone 6**（Android 14，6 英寸 Kaleido 3 彩墨屏，1072 × 1448）上实测；同系统版本的其他电子墨水屏设备通常亦可运行，唯各家屏幕驱动与刷新策略不尽相同，若遇排版或刷新异常，欢迎反馈。
